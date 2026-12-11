@@ -10,6 +10,8 @@ import {
   RequestContextSchema,
   type RequestContext,
 } from '../schemas/session.schema.js';
+import { setClientTelemetry } from '../metrics/telemetry.js';
+import type { ReactionaryTelemetryOptions } from '../schemas/models/telemetry.model.js';
 import { MulticastProductRecommendationsCapability, type ProductRecommendationsCapability } from '../capabilities/product-recommendations.capability.js';
 
 export interface ClientBuilderFactoryArgs {
@@ -37,6 +39,7 @@ export class ClientBuilder<TClient = Client> {
   private collisionStrategy: CapabilityCollisionStrategy = 'last-wins';
   private analyticsOptions: AnalyticsDispatchOptions = {};
   private analyticsSubscribers: AnalyticsSubscriber[] = [];
+  private telemetry: ReactionaryTelemetryOptions | undefined;
 
   constructor(context: RequestContext) {
     this.context = context;
@@ -82,6 +85,21 @@ export class ClientBuilder<TClient = Client> {
     return newBuilder;
   }
 
+  /**
+   * Turns OpenTelemetry metrics or tracing off for the capabilities of this
+   * client, e.g. for a client with a generic session that is called while a
+   * page is prerendered. Both are on by default. The setting belongs to the
+   * request context the builder was created with, so two clients built on the
+   * same context object share the setting of the one built last, including a
+   * client built without this call, which sets the defaults. Cache metrics are
+   * set on the cache instead, as it may be shared between clients.
+   */
+  withTelemetry(options: ReactionaryTelemetryOptions): ClientBuilder<TClient> {
+    const newBuilder = this.clone();
+    newBuilder.telemetry = { ...this.telemetry, ...options };
+    return newBuilder;
+  }
+
   build(): TClient & { cache: Cache } {
     let client: ClientCapabilities = {};
 
@@ -93,6 +111,8 @@ export class ClientBuilder<TClient = Client> {
     if (!validatedContext.success) {
       throw new Error('Invalid context: ' + validatedContext.error);
     }
+
+    setClientTelemetry(this.context, this.telemetry ?? {});
 
     const analyticsProviders: AnalyticsProvider[] = [];
     const mergedProductRecommendations: ProductRecommendationsCapability[] = [];
@@ -137,6 +157,7 @@ export class ClientBuilder<TClient = Client> {
     newBuilder.collisionStrategy = this.collisionStrategy;
     newBuilder.analyticsOptions = this.analyticsOptions;
     newBuilder.analyticsSubscribers = [...this.analyticsSubscribers];
+    newBuilder.telemetry = this.telemetry;
     return newBuilder;
   }
 

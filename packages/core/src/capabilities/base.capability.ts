@@ -1,5 +1,7 @@
 import type { Cache } from '../cache/cache.interface.js';
 import { type RequestContext } from '../schemas/session.schema.js';
+import type { ResolvedReactionaryTelemetry } from '../schemas/models/telemetry.model.js';
+import { telemetryFor } from '../metrics/telemetry.js';
 import { hasher } from "node-object-hash";
 import {
   REACTIONARY_ENTRYPOINT_METADATA,
@@ -23,6 +25,15 @@ export abstract class BaseCapability {
   constructor(cache: Cache, context: RequestContext) {
     this.cache = cache;
     this.context = context;
+  }
+
+  /**
+   * Which OpenTelemetry signals the decorated methods of this capability
+   * record: by default those of the client it was built for. Override it to
+   * change them for one capability.
+   */
+  protected getTelemetry(): ResolvedReactionaryTelemetry {
+    return telemetryFor(this.context);
   }
 
   public getReactionaryResourceName(): string {

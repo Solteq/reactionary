@@ -1,5 +1,5 @@
 import type { Counter, Gauge } from '@opentelemetry/api';
-import { metrics, type Histogram, type UpDownCounter } from '@opentelemetry/api';
+import { createNoopMeter, metrics, type Histogram, type UpDownCounter } from '@opentelemetry/api';
 
 const METRICS_NAME = '@reactionary';
 const TRACER_VERSION = '0.0.1';
@@ -29,6 +29,18 @@ export function getReactionaryCacheMeter(): ReactionaryCacheMetrics {
   return globalCacheMetrics;
 }
 
+
+/**
+ * Cache metrics that record nothing, for a cache created with `metrics: false`.
+ */
+export function getDisabledReactionaryCacheMeter(): ReactionaryCacheMetrics {
+  const meter = createNoopMeter();
+  return {
+    items: meter.createGauge('reactionary_cache_items'),
+    hits: meter.createCounter('reactionary_cache_hits'),
+    misses: meter.createCounter('reactionary_cache_misses'),
+  };
+}
 
 export interface ReactionaryMetrics {
   requests: Counter;

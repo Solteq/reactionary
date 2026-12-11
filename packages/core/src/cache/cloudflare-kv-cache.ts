@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { getReactionaryCacheMeter } from '../metrics/metrics.js';
+import { getDisabledReactionaryCacheMeter, getReactionaryCacheMeter } from '../metrics/metrics.js';
 import type { BaseModel } from '../schemas/models/index.js';
 import type { InferType } from '../zod-utils.js';
 import type { Cache, CacheEntryOptions } from './cache.interface.js';
@@ -49,6 +49,13 @@ export interface CloudflareKvNamespaceLike {
 export type CloudflareKvWaitUntil = (promise: Promise<unknown>) => void;
 
 export interface CloudflareKvCacheOptions {
+  /**
+   * Whether the cache records the cache metrics (hits and misses). Defaults to
+   * true. A cache shared by several clients records them for all of them,
+   * whatever the telemetry of each client.
+   */
+  metrics?: boolean;
+
   /**
    * Prepended to every key the cache writes, and the scope of `clear()`.
    * Defaults to `reactionary:`. With an empty prefix `clear()` empties the
@@ -169,6 +176,10 @@ export class CloudflareKvCache implements Cache {
     this.hashKeys = options.hashKeys ?? true;
     this.edgeCacheTtlSeconds = options.edgeCacheTtlSeconds;
     this.waitUntil = options.waitUntil;
+
+    if (options.metrics === false) {
+      this.meter = getDisabledReactionaryCacheMeter();
+    }
   }
 
   public async get<T extends BaseModel>(key: string, schema: z.ZodType<T>): Promise<T | null> {

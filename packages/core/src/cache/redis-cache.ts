@@ -1,7 +1,7 @@
 import { createClient, type RedisClientOptions } from 'redis';
 import type { Cache, CacheEntryOptions } from './cache.interface.js';
 import type * as z from 'zod';
-import { getReactionaryCacheMeter } from '../metrics/metrics.js';
+import { getDisabledReactionaryCacheMeter, getReactionaryCacheMeter } from '../metrics/metrics.js';
 
 export interface RedisCacheOptions {
   /**
@@ -50,6 +50,13 @@ export interface RedisCacheOptions {
    * background after writes, not on every write. Defaults to 30000.
    */
   itemCountIntervalMs?: number;
+
+  /**
+   * Whether the cache records the cache metrics (hits, misses and items).
+   * Defaults to true. A cache shared by several clients records them for all
+   * of them, whatever the telemetry of each client.
+   */
+  metrics?: boolean;
 }
 
 /**
@@ -81,6 +88,11 @@ export class RedisCache implements Cache {
 
     this.operationTimeoutMs = options.operationTimeoutMs ?? 500;
     this.itemCountIntervalMs = options.itemCountIntervalMs ?? 30_000;
+
+    if (options.metrics === false) {
+      this.meter = getDisabledReactionaryCacheMeter();
+    }
+
     this.redis = this.createRedisClient(redisUrl, options);
 
     this.redis.on('error', (err: unknown) => {
