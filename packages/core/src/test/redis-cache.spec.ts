@@ -355,6 +355,22 @@ describe('RedisCache', () => {
       expect(fakeClient.dbSize).toHaveBeenCalledTimes(2);
     });
 
+    it('keeps lastItemCountSampleAt in epoch milliseconds for subclasses', async () => {
+      fakeClient.multi.mockReturnValue(createMulti());
+      class SampledTwoSecondsAgo extends RedisCache {
+        constructor() {
+          super('redis://localhost:6379', { itemCountIntervalMs: 1000 });
+          this.lastItemCountSampleAt = Date.now() - 2000;
+        }
+      }
+      const cache = new SampledTwoSecondsAgo();
+
+      await cache.put('k', { name: 'a' }, { ttlSeconds: 60, dependencyIds: [] });
+
+      // The sample runs in the background, after the put has returned.
+      await vi.waitFor(() => expect(fakeClient.dbSize).toHaveBeenCalledTimes(1));
+    });
+
     it('ignores a failing count', async () => {
       fakeClient.multi.mockReturnValue(createMulti());
       fakeClient.dbSize.mockRejectedValue(new Error('down'));
