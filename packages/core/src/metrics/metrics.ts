@@ -131,11 +131,35 @@ export interface ReactionaryCacheMetrics {
   misses: Counter;
 }
 
-let globalCacheMetrics: ReactionaryCacheMetrics | null = null;
+/**
+ * The metrics are kept once per process, not once per module: a bundler can
+ * load this module more than once (Next.js does, per layer). The SDK keeps one
+ * observation per attribute set from the callbacks of same-named observable
+ * instruments, so each copy reporting its own totals would hide the others'.
+ */
+const PROCESS_METRICS: unique symbol = Symbol.for(
+  '@reactionary/core.metrics.v1'
+);
+
+interface ProcessMetrics {
+  provider?: ReactionaryMetrics;
+  cache?: ReactionaryCacheMetrics;
+}
+
+function processMetrics(): ProcessMetrics {
+  // Adds one optional, symbol-keyed slot to the global object's type.
+  const holder = globalThis as typeof globalThis & {
+    [PROCESS_METRICS]?: ProcessMetrics;
+  };
+  holder[PROCESS_METRICS] ??= {};
+  return holder[PROCESS_METRICS];
+}
+
 export function getReactionaryCacheMeter(): ReactionaryCacheMetrics {
-  if (!globalCacheMetrics) {
+  const shared = processMetrics();
+  if (!shared.cache) {
     const meter = metrics.getMeter(METRICS_NAME, TRACER_VERSION);
-    globalCacheMetrics = {
+    shared.cache = {
       items: new ObservedGauge(
         meter.createObservableGauge('reactionary_cache_items', {
           description: 'Tracks the number of items in the cache',
@@ -153,7 +177,7 @@ export function getReactionaryCacheMeter(): ReactionaryCacheMetrics {
       ),
     };
   }
-  return globalCacheMetrics;
+  return shared.cache;
 }
 
 
@@ -163,10 +187,9 @@ export interface ReactionaryMetrics {
   requestInProgress: UpDownCounter;
 }
 
-let globalMetrics: ReactionaryMetrics | null = null;
-
 export function getReactionaryMeter(): ReactionaryMetrics {
-  if (!globalMetrics) {
+  const shared = processMetrics();
+  if (!shared.provider) {
     const meter = metrics.getMeter(METRICS_NAME, TRACER_VERSION);
     const requests = meter.createObservableCounter(
       'reactionary_provider_requests',
@@ -183,7 +206,7 @@ export function getReactionaryMeter(): ReactionaryMetrics {
         unit: 'ms',
       }
     );
-    globalMetrics = {
+    shared.provider = {
       requests: new ObservedSum(requests),
       // Nothing collects from the API's no-op meter (no MeterProvider is
       // registered), so held durations would never be recorded.
@@ -202,5 +225,5 @@ export function getReactionaryMeter(): ReactionaryMetrics {
       ),
     };
   }
-  return globalMetrics;
+  return shared.provider;
 }

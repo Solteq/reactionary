@@ -183,4 +183,22 @@ describe('Reactionary metrics with a real MeterProvider', () => {
     flush();
     expect(recorded).toEqual([1, 2, 4]);
   });
+
+  it('two copies of the metrics module in one process add up', async () => {
+    // A bundler can load the module more than once (Next.js does per layer).
+    const attributes = { 'labels.cache_type': 'two-copies' };
+    vi.resetModules();
+    const first = await import('../metrics/metrics.js');
+    vi.resetModules();
+    const second = await import('../metrics/metrics.js');
+
+    first.getReactionaryCacheMeter().misses.add(10, attributes);
+    second.getReactionaryCacheMeter().misses.add(3, attributes);
+    first.getReactionaryMeter().requests.add(2, attributes);
+    second.getReactionaryMeter().requests.add(1, attributes);
+
+    const read = await collectAll();
+    expect(pointFor(read('reactionary_cache_misses'), attributes)?.value).toBe(13);
+    expect(pointFor(read('reactionary_provider_requests'), attributes)?.value).toBe(3);
+  });
 });
