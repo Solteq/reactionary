@@ -101,8 +101,10 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
     // The cache is an optimisation, so a failing read is treated as a miss and
     // a failing write is dropped. Only the first failure within
     // CACHE_FAILURE_LOG_INTERVAL_MS is logged for this method.
+    // performance.now(), not Date.now(): Next.js rejects reading the clock
+    // while it prerenders a page.
     const reportCacheFailure = (message: string, err: unknown) => {
-      const now = Date.now();
+      const now = performance.now();
       if (now - lastCacheFailureLoggedAt < CACHE_FAILURE_LOG_INTERVAL_MS) {
         return;
       }
@@ -231,7 +233,7 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
             'labels.status': status,
             'labels.cache_status': cacheStatus,
           };
-          meter.requestInProgress.add(-1, finalAttributes);
+          meter.requestInProgress.add(-1, attributes);
           meter.requests.add(1, finalAttributes);
           meter.requestDuration.record(duration, finalAttributes);
         }

@@ -63,6 +63,7 @@ export class RedisCache implements Cache {
   protected operationTimeoutMs: number;
   protected keyPrefix: string;
   protected itemCountIntervalMs: number;
+  /** When the item count was last sampled, as a `performance.now()` timestamp. */
   protected lastItemCountSampleAt = Number.NEGATIVE_INFINITY;
 
   constructor(
@@ -172,7 +173,9 @@ export class RedisCache implements Cache {
    * operation that triggered it.
    */
   protected sampleItemCount(): void {
-    const now = Date.now();
+    // performance.now(), not Date.now(): Next.js rejects reading the clock
+    // while it prerenders a page.
+    const now = performance.now();
 
     if (now - this.lastItemCountSampleAt < this.itemCountIntervalMs) {
       return;
