@@ -100,9 +100,10 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
 
     // The cache is an optimisation, so a failing read is treated as a miss and
     // a failing write is dropped. Only the first failure within
-    // CACHE_FAILURE_LOG_INTERVAL_MS is logged for this method.
+    // CACHE_FAILURE_LOG_INTERVAL_MS is logged for this method. The interval is
+    // measured with the monotonic clock, which wall-clock adjustments do not move.
     const reportCacheFailure = (message: string, err: unknown) => {
-      const now = Date.now();
+      const now = performance.now();
       if (now - lastCacheFailureLoggedAt < CACHE_FAILURE_LOG_INTERVAL_MS) {
         return;
       }
