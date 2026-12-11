@@ -1,4 +1,4 @@
-import { getReactionaryCacheMeter } from '../metrics/metrics.js';
+import { getDisabledReactionaryCacheMeter, getReactionaryCacheMeter } from '../metrics/metrics.js';
 import type { BaseModel } from '../schemas/models/index.js';
 import type { Cache, CacheEntryOptions } from './cache.interface.js';
 import type * as z from 'zod';
@@ -16,6 +16,13 @@ export interface MemoryCacheOptions {
    * Defaults to DEFAULT_MEMORY_CACHE_MAX_ENTRIES.
    */
   maxEntries?: number;
+
+  /**
+   * Whether the cache records the cache metrics (hits, misses and items).
+   * Defaults to true. A cache shared by several clients records them for all
+   * of them, whatever the telemetry of each client.
+   */
+  metrics?: boolean;
 }
 
 interface MemoryCacheEntry {
@@ -60,6 +67,10 @@ export class MemoryCache implements Cache {
     }
 
     this.maxEntries = maxEntries;
+
+    if (options.metrics === false) {
+      this.meter = getDisabledReactionaryCacheMeter();
+    }
   }
 
   public async get<T extends BaseModel>(key: string, schema: z.ZodType<T>): Promise<T | null> {

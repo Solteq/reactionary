@@ -7,6 +7,8 @@ import {
   type ReactionaryEntrypointMethod,
 } from './reactionary.metadata.js';
 import { getReactionaryMeter } from '../metrics/metrics.js';
+import { DEFAULT_REACTIONARY_TELEMETRY } from '../metrics/telemetry.js';
+import type { ResolvedReactionaryTelemetry } from '../schemas/models/telemetry.model.js';
 import { error, success, type Result } from '../schemas/result.js';
 import type {
   InvalidInputError,
@@ -121,9 +123,19 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
       const startTime = performance.now();
       let status = 'ok';
       let cacheStatus = 'miss';
+      // Resolved without throwing: a method called without its capability
+      // (`this` undefined) returns a Generic error from the try below.
+      let telemetry: ResolvedReactionaryTelemetry;
+      try {
+        telemetry = this.getTelemetry();
+      } catch {
+        telemetry = DEFAULT_REACTIONARY_TELEMETRY;
+      }
 
-      return traceSpan(scope, async () => {
-        meter.requestInProgress.add(1, attributes);
+      const run = async () => {
+        if (telemetry.metrics) {
+          meter.requestInProgress.add(1, attributes);
+        }
         try {
           const input = validateInput(
             args[0],
@@ -210,12 +222,15 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
           return validatedResult;
         } catch (err) {
           status = 'error';
-          trace
-            .getActiveSpan()
-            ?.setStatus({
-              code: SpanStatusCode.ERROR,
-              message: errorToString(err),
-            });
+          // Without tracing, the active span is not this call's own.
+          if (telemetry.tracing) {
+            trace
+              .getActiveSpan()
+              ?.setStatus({
+                code: SpanStatusCode.ERROR,
+                message: errorToString(err),
+              });
+          }
 
           // TODO: Decide if we want to redact the error message, since the client should never rely
           // on the internals. On the other hand, it is REALLY convenient to have it during development...
@@ -226,17 +241,21 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
 
           return result;
         } finally {
-          const duration = performance.now() - startTime;
-          const finalAttributes = {
-            ...attributes,
-            'labels.status': status,
-            'labels.cache_status': cacheStatus,
-          };
-          meter.requestInProgress.add(-1, finalAttributes);
-          meter.requests.add(1, finalAttributes);
-          meter.requestDuration.record(duration, finalAttributes);
+          if (telemetry.metrics) {
+            const duration = performance.now() - startTime;
+            const finalAttributes = {
+              ...attributes,
+              'labels.status': status,
+              'labels.cache_status': cacheStatus,
+            };
+            meter.requestInProgress.add(-1, finalAttributes);
+            meter.requests.add(1, finalAttributes);
+            meter.requestDuration.record(duration, finalAttributes);
+          }
         }
-      });
+      };
+
+      return telemetry.tracing ? traceSpan(scope, run) : run();
     };
 
     (descriptor.value as ReactionaryEntrypointMethod)[

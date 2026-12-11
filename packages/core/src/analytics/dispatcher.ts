@@ -1,4 +1,5 @@
 import { traceSpan } from '../decorators/reactionary.decorator.js';
+import { telemetryFor } from '../metrics/telemetry.js';
 import {
     AnalyticsEventMutationSchemas,
     AnalyticsEventSchema,
@@ -282,8 +283,11 @@ export class AnalyticsDispatcher {
     private async runSubscriber(subscriber: AnalyticsSubscriber, events: AnalyticsEvent[], ctx: AnalyticsContext): Promise<void> {
         for (const event of events) {
             try {
+                const handle = () => subscriber.handle(event, ctx);
                 const outcome = await insideHandler.run(() =>
-                    traceSpan(`AnalyticsSubscriber.${subscriber.name}.handle`, () => subscriber.handle(event, ctx)),
+                    telemetryFor(this.requestContext).tracing
+                        ? traceSpan(`AnalyticsSubscriber.${subscriber.name}.handle`, handle)
+                        : handle(),
                 );
                 if (outcome === 'rejected') {
                     console.warn(`Analytics subscriber '${subscriber.name}' rejected '${event.type}' (${event.id})`);
