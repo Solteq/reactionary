@@ -65,7 +65,7 @@ export const LipscoreReviewSchema = z.looseObject({
   review_reply: z.union([LipscoreReviewReplySchema, z.null()]).optional(),
   testimonial: z.boolean().optional(),
   displayed_name: z.string().nullable().optional(),
-  imported_at: z.string().optional(),
+  imported_at: z.string().nullable().optional(),
   product: LipscoreProductEmbedSchema.optional(),
   attributes: z.array(z.unknown()).optional(),
 });
