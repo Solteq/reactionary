@@ -7,6 +7,11 @@ export interface EventDefinition {
   readonly name: string;
   /** The reactionary analytics event type this is sent for. */
   readonly analyticsType: string;
+  /**
+   * Sent next to the main event of the same `analyticsType`, for a Unomi feature that listens for its own event type (e.g.
+   * `optimizationTestEvent` for the optimization-test plugin). Every analytics type has exactly one main event.
+   */
+  readonly companion?: true;
   readonly title: string;
   readonly description: string;
   /** The item the event is about. Events without one send no `target`. */
@@ -257,6 +262,17 @@ export const eventDefinitions = [
     target: 'experiment',
     properties: common,
     example: { target: { itemId: 'exp.hero-banner.b', properties: { experimentKey: 'hero-banner', version: 'b' } }, properties: exampleCommon },
+  },
+  {
+    name: 'optimizationTestEvent',
+    analyticsType: 'experiment-exposed',
+    companion: true,
+    title: 'OptimizationTestEvent',
+    description:
+      'Sent with every experimentExposed, in the form the optimization-test plugin of Apache Unomi reads: its rule stores the version as the session property optimizationTest_<experimentKey>. Reactionary assigns the version; Unomi records it.',
+    target: 'optimizationTest',
+    properties: common,
+    example: { target: { itemId: 'hero-banner', properties: { variantId: 'b' } }, properties: exampleCommon },
   },
   {
     name: 'traitDeclared',

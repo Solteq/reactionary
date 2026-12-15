@@ -35,7 +35,8 @@ const MONEY_EVENTS: ReadonlySet<AnalyticsEventType> = new Set<AnalyticsEventType
  * Sends the behaviour of a visitor to Apache Unomi's context endpoint, attributed to the visitor's marketing profile.
  *
  * One reactionary event becomes one Unomi event of the contract in `contract/` (generate its JSON schemas with
- * `reactionary-unomi-schemas`). Product, category, store and price data that the event does not carry is looked up through the
+ * `reactionary-unomi-schemas`), plus its companions: an exposure also goes out as `optimizationTestEvent`, for Unomi's
+ * optimization-test plugin. Product, category, store and price data that the event does not carry is looked up through the
  * analytics context, and amounts get an EUR counterpart at the ECB rate of the day. Unomi drops an event that does not match its
  * schema without a word, so an event is checked against the contract before it is sent, and left out with a warning if it fails.
  *
@@ -108,11 +109,11 @@ export class UnomiAnalyticsCapability extends AnalyticsProvider {
 
     const rate = MONEY_EVENTS.has(event.type) ? await eurRate(event.context.currency, this.config) : undefined;
     const mapped = await new UnomiEventMapper(event, ctx, this.config, rate).map();
-    if (!mapped) {
+    if (mapped.length === 0) {
       return 'ignored';
     }
 
-    await this.postEvents(profileId, event.context.sessionId, [mapped]);
+    await this.postEvents(profileId, event.context.sessionId, mapped);
     return 'accepted';
   }
 

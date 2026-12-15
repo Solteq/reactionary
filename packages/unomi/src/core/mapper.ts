@@ -63,6 +63,8 @@ interface Mapped {
   readonly builtIn?: boolean;
 }
 
+const isList = (m: Mapped | readonly Mapped[]): m is readonly Mapped[] => Array.isArray(m);
+
 const EVENT_TYPES: Readonly<Record<string, EventDefinition>> = Object.fromEntries(eventDefinitions.map((d: EventDefinition) => [d.name, d]));
 const ITEM_TYPES: Readonly<Record<string, ItemDefinition>> = Object.fromEntries(itemDefinitions.map((d: ItemDefinition) => [d.name, d]));
 
@@ -185,12 +187,24 @@ export class UnomiEventMapper {
     private readonly rate: EurRate | undefined,
   ) {}
 
-  /** The Unomi event, or undefined when the event is not sent or does not match the contract. */
-  public async map(): Promise<UnomiEvent | undefined> {
-    const mapped = await this.mapCase();
-    if (!mapped) {
-      return undefined;
-    }
+  /**
+   * The Unomi events: the main one first, then its companions (see `EventDefinition.companion`). Empty when the event is not sent.
+   * Each is checked against the contract on its own, and one that does not match is left out with a warning.
+   */
+  public async map(): Promise<UnomiEvent[]> {
+    const found = await this.mapCase();
+    const all: readonly Mapped[] = found === undefined ? [] : isList(found) ? found : [found];
+    const out: UnomiEvent[] = [];
+    all.forEach((mapped, i) => {
+      const event = this.envelope(mapped, i === 0 ? this.event.id : `${this.event.id}-${i}`);
+      if (event) {
+        out.push(event);
+      }
+    });
+    return out;
+  }
+
+  private envelope(mapped: Mapped, itemId: string): UnomiEvent | undefined {
     const properties = mapped.builtIn ? mapped.properties : { ...this.commonProperties(), ...mapped.properties };
     const problems = contractProblems(mapped, properties);
     if (problems.length > 0) {
@@ -201,7 +215,7 @@ export class UnomiEventMapper {
     return {
       eventType: mapped.eventType,
       scope,
-      itemId: this.event.id,
+      itemId,
       timeStamp: this.event.occurredAt,
       source: { itemType: 'site', itemId: this.config.sourceId, scope },
       ...(mapped.target ? { target: mapped.target } : {}),
@@ -211,7 +225,7 @@ export class UnomiEventMapper {
 
   // ---- the cases ----------------------------------------------------------------------------------------------------
 
-  private async mapCase(): Promise<Mapped | undefined> {
+  private async mapCase(): Promise<Mapped | readonly Mapped[] | undefined> {
     const event = this.event;
     switch (event.type) {
       case 'page-viewed':
@@ -283,13 +297,20 @@ export class UnomiEventMapper {
       case 'company-registered':
         return { eventType: 'companyRegistered' };
       case 'experiment-exposed':
-        return {
-          eventType: 'experimentExposed',
-          target: this.itemWithId('experiment', `exp.${event.payload.experimentKey}.${event.payload.version}`, {
-            experimentKey: event.payload.experimentKey,
-            version: event.payload.version,
-          }),
-        };
+        return [
+          {
+            eventType: 'experimentExposed',
+            target: this.itemWithId('experiment', `exp.${event.payload.experimentKey}.${event.payload.version}`, {
+              experimentKey: event.payload.experimentKey,
+              version: event.payload.version,
+            }),
+          },
+          // Unomi's optimization-test plugin: its rule stores variantId as the session property optimizationTest_<itemId>.
+          {
+            eventType: 'optimizationTestEvent',
+            target: this.itemWithId('optimizationTest', event.payload.experimentKey, { variantId: event.payload.version }),
+          },
+        ];
       case 'trait-declared':
         return {
           eventType: 'traitDeclared',
