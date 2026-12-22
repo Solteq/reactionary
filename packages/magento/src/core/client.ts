@@ -31,25 +31,12 @@ const debug = createDebug('reactionary:magento');
 
 export const SESSION_KEY = 'MAGENTO_PROVIDER';
 
-/**
- * Magento enforces a password complexity policy (min. number of character
- * classes). Deterministically pad the password so it always satisfies the
- * policy; the same transform is applied on both register and login.
- */
-export function ensureMagentoPasswordPolicy(password: string): string {
-  let suffix = '';
-  if (!/[A-Z]/.test(password)) suffix += 'A';
-  if (!/[a-z]/.test(password)) suffix += 'a';
-  if (!/[0-9]/.test(password)) suffix += '1';
-  if (!/[^A-Za-z0-9]/.test(password)) suffix += '!';
-  return `${password}${suffix}`;
-}
-
 /** A long random password for customers created through external login; nobody ever types it. */
 function randomMagentoPassword(): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
-  return ensureMagentoPasswordPolicy(btoa(String.fromCharCode(...bytes)));
+  // The suffix holds every character class Magento's password policy can ask for.
+  return `${btoa(String.fromCharCode(...bytes))}Aa1!`;
 }
 
 type MagentoSession = {
@@ -230,7 +217,7 @@ export class Magento {
       const token = await this.authRest.request<string>(
         'POST',
         '/V1/integration/customer/token',
-        { username: email, password: ensureMagentoPasswordPolicy(password) }
+        { username: email, password }
       );
 
       const normalized =
@@ -286,10 +273,7 @@ export class Magento {
       register: async (customer: any, password?: string) => {
         return this.authRest.request<any>('POST', '/V1/customers', {
           customer,
-          password:
-            password === undefined
-              ? undefined
-              : ensureMagentoPasswordPolicy(password),
+          password,
         });
       },
       me: async () => {
