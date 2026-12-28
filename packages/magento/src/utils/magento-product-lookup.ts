@@ -1,4 +1,4 @@
-import type { Magento, MagentoClient } from '../core/client.js';
+import { MagentoRequestError, type Magento, type MagentoClient } from '../core/client.js';
 import type {
   MagentoConfiguration,
   MagentoProductKeyField,
@@ -30,6 +30,28 @@ export function itemsOf<T>(result: { items: T[] }): T[] {
     throw new Error('Magento answered a search without a list of items.');
   }
   return result.items;
+}
+
+const warnedSettings = new Set<string>();
+
+/** Magento answers HTTP 400 to a filter on an attribute the store does not have. */
+export function ignoreMissingExternalId(
+  err: unknown,
+  setting: 'productKeyField' | 'categoryKeyField',
+  config: MagentoConfiguration,
+): undefined {
+  const isDefault = (config[setting] ?? 'external_id') === 'external_id';
+  if (!isDefault || !(err instanceof MagentoRequestError) || err.status !== 400) {
+    throw err;
+  }
+  if (!warnedSettings.has(setting)) {
+    warnedSettings.add(setting);
+    console.warn(
+      `Magento refused a lookup by external_id (HTTP 400), so this key and every other counts as not found. ` +
+        `Set ${setting} in the Magento configuration if the store has no external_id attribute.`,
+    );
+  }
+  return undefined;
 }
 
 export function searchOneBy(field: string, value: string): URLSearchParams {

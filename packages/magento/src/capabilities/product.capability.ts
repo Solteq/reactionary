@@ -25,7 +25,7 @@ import type { MagentoClient } from '../core/client.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoProductFactory } from '../factories/product/product.factory.js';
 import type { MagentoProduct, MagentoProductSearchResult } from '../schema/magento.types.js';
-import { itemsOf, searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
+import { ignoreMissingExternalId, itemsOf, searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:product');
 
@@ -76,7 +76,9 @@ export class MagentoProductCapability<
       debug(`Fetching product by ID/key: ${key}`);
     }
 
-    const product = key ? await this.findProductByKey(key) : undefined;
+    const product = key
+      ? await this.findProductByKey(key).catch((err) => ignoreMissingExternalId(err, 'productKeyField', this.config))
+      : undefined;
     return success(product ? this.factory.parseProduct(this.context, product) : this.createEmptyProduct(key));
   }
 

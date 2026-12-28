@@ -40,14 +40,20 @@ describe('a failed lookup of a product or category', () => {
   const shop = (overrides: Partial<MagentoConfiguration> = {}) =>
     withMagentoCapabilities(
       { ...config, ...overrides },
-      { product: { enabled: true }, category: { enabled: true } },
+      { product: { enabled: true }, category: { enabled: true }, productSearch: { enabled: true } },
     )(new MemoryCache(), context);
 
   type Shop = ReturnType<typeof shop>;
 
+  const search = (client: Shop) =>
+    client.productSearch.queryByTerm({
+      search: { term: 'seven', facets: [], filters: [], paginationOptions: { pageNumber: 1, pageSize: 20 } },
+    });
+
   const lookups: Array<[string, (client: Shop) => Promise<{ success: boolean; error?: unknown }>]> = [
     ['product.getById', (client) => client.product.getById({ identifier: { key: 'PIM-7' } })],
     ['product.getBySlug', (client) => client.product.getBySlug({ slug: 'seven' })],
+    ['productSearch.queryByTerm', search],
     ['category.getById', (client) => client.category.getById({ id: { key: 'PIM-7' } })],
     ['category.getBreadcrumbPathToCategory', (client) => client.category.getBreadcrumbPathToCategory({ id: { key: 'PIM-7' } })],
     ['product.getById by entity_id', () => shop({ productKeyField: 'entity_id' }).product.getById({ identifier: { key: '7' } })],
@@ -100,6 +106,65 @@ describe('a failed lookup of a product or category', () => {
     expect(await product.getBySlug({ slug: 'gone' })).toMatchObject({ error: { type: 'NotFound' } });
     expect(await category.getById({ id: { key: 'gone' } })).toMatchObject({ error: { type: 'NotFound' } });
     expect(await category.getBySlug({ slug: 'gone' })).toMatchObject({ error: { type: 'NotFound' } });
+  });
+
+  describe('in a store without the external_id attribute', () => {
+    let warn: MockInstance<typeof console.warn>;
+
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      fetchSpy.mockImplementation(async () =>
+        json({ message: 'The "external_id" attribute name is invalid. Reset the name and try again.' }, 400),
+      );
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it('answers as for an empty search with nothing set, and names the settings in one warning each', async () => {
+      for (const { product, category } of [shop(), shop()]) {
+        expect(await product.getById({ identifier: { key: '7' } })).toMatchObject({
+          success: true,
+          value: { identifier: { key: '7' }, mainVariant: { identifier: { sku: '' } } },
+        });
+        expect(await category.getById({ id: { key: '7' } })).toMatchObject({ error: { type: 'NotFound' } });
+      }
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringContaining('productKeyField'),
+        expect.stringContaining('categoryKeyField'),
+      ]);
+    });
+
+    it('keeps the error of the breadcrumb and the children', async () => {
+      const { category } = shop();
+      const id = { key: '7' };
+      expect(await category.getBreadcrumbPathToCategory({ id })).toMatchObject({ error: { type: 'Generic' } });
+      expect(
+        await category.findChildCategories({ parentId: id, paginationOptions: { pageNumber: 1, pageSize: 20 } }),
+      ).toMatchObject({ error: { type: 'Generic' } });
+    });
+
+    it('answers HTTP 400 for another key field with a Generic error', async () => {
+      const { product, category } = shop({ productKeyField: 'entity_id', categoryKeyField: 'entity_id' });
+      expect(await product.getById({ identifier: { key: '7' } })).toMatchObject({ error: { type: 'Generic' } });
+      expect(await category.getById({ id: { key: '7' } })).toMatchObject({ error: { type: 'Generic' } });
+    });
+  });
+
+  it('does not keep a parent key read from a maintenance page', async () => {
+    const child = { id: 8, parent_id: 7, path: '1/2/7/8', name: 'Eight', custom_attributes: [{ attribute_code: 'external_id', value: '800' }] };
+    const parent = { id: 7, parent_id: 2, path: '1/2/7', name: 'Seven', custom_attributes: [{ attribute_code: 'external_id', value: '700' }] };
+    let maintenance = true;
+    fetchSpy.mockImplementation(async (url) => {
+      if (String(url).includes('/categories/list')) return json({ items: [child], total_count: 1 });
+      return maintenance ? new Response('<html>Back soon</html>', { status: 200 }) : json(parent);
+    });
+    const { category } = shop();
+    const id = { key: '800' };
+    expect(await category.getById({ id })).toMatchObject({ error: { type: 'Generic' } });
+    maintenance = false;
+    expect(await category.getById({ id })).toMatchObject({ value: { parentCategory: { key: '700' } } });
   });
 
   it('searches products with the admin key while a shopper is signed in, also below a base URL that ends in a slash', async () => {

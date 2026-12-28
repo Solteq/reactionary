@@ -32,7 +32,7 @@ import type { Magento, MagentoClient } from '../core/client.js';
 import type { MagentoCategoryFactory } from '../factories/category/category.factory.js';
 import createDebug from 'debug';
 import type { MagentoCategory, MagentoCategorySearchResult, MagentoCustomAttribute } from '../schema/magento.types.js';
-import { fetchCategoryByKey, itemsOf } from '../utils/magento-product-lookup.js';
+import { fetchCategoryByKey, ignoreMissingExternalId, itemsOf } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:category');
 
@@ -70,7 +70,9 @@ export class MagentoCategoryCapability<
     payload: CategoryQueryById,
   ): Promise<Result<CategoryFactoryCategoryOutput<TFactory>, NotFoundError>> {
     const client = await this.magentoApi.getClient();
-    const response = await this.findCategoryByKey(client, payload.id.key);
+    const response = await this.findCategoryByKey(client, payload.id.key).catch((err) =>
+      ignoreMissingExternalId(err, 'categoryKeyField', this.config),
+    );
     if (!response) {
       return error<NotFoundError>({
         type: 'NotFound',
@@ -291,6 +293,9 @@ export class MagentoCategoryCapability<
 
     const client = await this.magentoApi.getClient();
     const response = await client.store.category.getById(magentoId);
+    if (response?.id === undefined) {
+      throw new Error(`Magento answered the request for category ${magentoId} without a category.`);
+    }
     const keyAttr = response.custom_attributes?.find((a: MagentoCustomAttribute) => a.attribute_code === 'external_id');
 
     const key = String(keyAttr?.value || '-');

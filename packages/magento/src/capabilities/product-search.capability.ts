@@ -28,6 +28,7 @@ import createDebug from 'debug';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoClient } from '../core/client.js';
 import type { MagentoProductSearchFactory } from '../factories/product-search/product-search.factory.js';
+import { itemsOf } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:search');
 
@@ -111,11 +112,12 @@ export class MagentoProductSearchCapability<
     const client = await this.magentoApi.getClient();
     const response = await client.store.product.search(params);
 
+    const items = itemsOf(response);
     const result = this.factory.parseSearchResult(this.context, response, payload);
 
     if (debug.enabled) {
       debug(
-        `Search for term "${payload.search.term}" returned ${response.items?.length ?? 0} products (page ${currentPage} of ${(result as ProductSearchResult).totalPages})`,
+        `Search for term "${payload.search.term}" returned ${items.length} products (page ${currentPage} of ${(result as ProductSearchResult).totalPages})`,
       );
     }
 
