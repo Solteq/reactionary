@@ -341,6 +341,47 @@ describe('MagentoStoreCapability source cache', () => {
     expect(await keys(createCapability())).toEqual(['helsinki']);
   });
 
+  it('lists the stores in pages from the same entry', async () => {
+    searchInventorySources.mockResolvedValue({
+      items: [TURKU, DISABLED, HELSINKI, NO_COORDINATES, ESPOO],
+      total_count: 5,
+    });
+    await keys(createCapability());
+
+    const result = await createCapability().list({
+      paginationOptions: { pageNumber: 2, pageSize: 2 },
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      value: { pageNumber: 2, pageSize: 2, totalCount: 3, totalPages: 2 },
+    });
+    expect(result.success && result.value.items.map((store) => store.identifier.key)).toEqual([
+      'espoo',
+    ]);
+    expect(searchInventorySources).toHaveBeenCalledTimes(1);
+  });
+
+  it('gets a store by its identifier from the same entry', async () => {
+    await keys(createCapability());
+
+    const result = await createCapability().getById({ identifier: { key: 'turku' } });
+
+    expect(result).toMatchObject({ success: true, value: { name: 'Turku' } });
+    expect(searchInventorySources).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a store that does not exist or is disabled as not found', async () => {
+    searchInventorySources.mockResolvedValue({ items: [DISABLED], total_count: 1 });
+
+    for (const key of ['closed', 'unknown']) {
+      expect(await createCapability().getById({ identifier: { key } })).toMatchObject({
+        success: false,
+        error: { type: 'NotFound', identifier: { key } },
+      });
+    }
+  });
+
   it('still answers when the cache is unavailable', async () => {
     vi.spyOn(cache, 'get').mockRejectedValue(new Error('cache down'));
     vi.spyOn(cache, 'put').mockRejectedValue(new Error('cache down'));

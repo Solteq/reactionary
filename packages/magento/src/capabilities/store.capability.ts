@@ -1,17 +1,25 @@
 import type {
   Cache,
+  NotFoundError,
   RequestContext,
   Result,
   StoreFactory,
   StoreFactoryOutput,
   StoreFactoryWithOutput,
+  StorePaginatedResult,
+  StoreQueryById,
   StoreQueryByProximity,
+  StoreQueryForList,
 } from '@reactionary/core';
 import {
   Reactionary,
   StoreCapability,
+  StorePaginatedResultSchema,
+  StoreQueryByIdSchema,
   StoreQueryByProximitySchema,
+  StoreQueryForListSchema,
   StoreSchema,
+  error,
   success,
 } from '@reactionary/core';
 import createDebug from 'debug';
@@ -111,6 +119,47 @@ export class MagentoStoreCapability<
         .slice(0, payload.limit)
         .map(({ source }) => this.factory.parseStore(this.context, source)),
     );
+  }
+
+  @Reactionary({
+    inputSchema: StoreQueryForListSchema,
+    outputSchema: StorePaginatedResultSchema,
+  })
+  public override async list(
+    payload: StoreQueryForList,
+  ): Promise<Result<StorePaginatedResult>> {
+    const sources = await this.getStoreSources();
+    const { pageNumber, pageSize } = payload.paginationOptions;
+    const startIndex = (pageNumber - 1) * pageSize;
+
+    return success({
+      pageNumber,
+      pageSize,
+      totalCount: sources.length,
+      totalPages: Math.ceil(sources.length / pageSize),
+      items: sources
+        .slice(startIndex, startIndex + pageSize)
+        .map((source) => this.factory.parseStore(this.context, source)),
+    });
+  }
+
+  @Reactionary({
+    inputSchema: StoreQueryByIdSchema,
+    outputSchema: StoreSchema,
+  })
+  public override async getById(
+    payload: StoreQueryById,
+  ): Promise<Result<StoreFactoryOutput<TFactory>, NotFoundError>> {
+    const sources = await this.getStoreSources();
+    const source = sources.find(
+      (candidate) => candidate.source_code === payload.identifier.key,
+    );
+
+    if (!source) {
+      return error<NotFoundError>({ type: 'NotFound', identifier: payload.identifier });
+    }
+
+    return success(this.factory.parseStore(this.context, source));
   }
 
   protected async getStoreSources(): Promise<MagentoStoreSource[]> {
