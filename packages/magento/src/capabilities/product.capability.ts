@@ -25,7 +25,7 @@ import type { MagentoClient } from '../core/client.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoProductFactory } from '../factories/product/product.factory.js';
 import type { MagentoProduct, MagentoProductSearchResult } from '../schema/magento.types.js';
-import { searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
+import { itemsOf, searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:product');
 
@@ -60,7 +60,7 @@ export class MagentoProductCapability<
     search.set('searchCriteria[currentPage]', '1');
     const client = await this.magentoApi.getClient();
     const result: MagentoProductSearchResult = await client.store.product.search(search);
-    return result.items?.[0];
+    return itemsOf(result)[0];
   }
 
   @Reactionary({

@@ -49,6 +49,8 @@ describe('a failed lookup of a product or category', () => {
     ['product.getById', (client) => client.product.getById({ identifier: { key: 'PIM-7' } })],
     ['product.getBySlug', (client) => client.product.getBySlug({ slug: 'seven' })],
     ['category.getById', (client) => client.category.getById({ id: { key: 'PIM-7' } })],
+    ['category.getBreadcrumbPathToCategory', (client) => client.category.getBreadcrumbPathToCategory({ id: { key: 'PIM-7' } })],
+    ['product.getById by entity_id', () => shop({ productKeyField: 'entity_id' }).product.getById({ identifier: { key: '7' } })],
     ['category.getBySlug', (client) => client.category.getBySlug({ slug: 'seven' })],
   ];
 
@@ -60,6 +62,13 @@ describe('a failed lookup of a product or category', () => {
 
     it('answers a network failure with a Generic error', async () => {
       fetchSpy.mockRejectedValue(new TypeError('fetch failed'));
+      expect(await lookup(shop())).toMatchObject({ success: false, error: { type: 'Generic' } });
+    });
+
+    it('answers a maintenance page sent as HTTP 200 with a Generic error', async () => {
+      fetchSpy.mockImplementation(
+        async () => new Response('<html>Back soon</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      );
       expect(await lookup(shop())).toMatchObject({ success: false, error: { type: 'Generic' } });
     });
 

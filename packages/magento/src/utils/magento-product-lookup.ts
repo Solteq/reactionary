@@ -24,6 +24,14 @@ function singleFilter(
   return params;
 }
 
+/** A maintenance page sent as HTTP 200 has no items, which must not count as an empty search. */
+export function itemsOf<T>(result: { items: T[] }): T[] {
+  if (!Array.isArray(result?.items)) {
+    throw new Error('Magento answered a search without a list of items.');
+  }
+  return result.items;
+}
+
 export function searchOneBy(field: string, value: string): URLSearchParams {
   const params = singleFilter(field, value);
   params.set('searchCriteria[pageSize]', '1');
@@ -60,7 +68,7 @@ export async function fetchCategoryByKey(
     return null;
   }
   const response: MagentoCategorySearchResult = await client.store.category.list(params);
-  const category = response.items?.[0] ?? null;
+  const category = itemsOf(response)[0] ?? null;
   if (byEntityId && !category?.path?.split('/').includes(config.rootCategoryId)) {
     return null;
   }
@@ -78,8 +86,10 @@ export async function resolveProductSku(
   }
   if (keyField === 'entity_id') {
     const params = searchProductByKey(key, keyField);
-    const found = params ? await magentoApi.searchProducts(params) : undefined;
-    return found?.items?.[0]?.sku ?? null;
+    if (!params) {
+      return null;
+    }
+    return itemsOf(await magentoApi.searchProducts(params))[0]?.sku ?? null;
   }
 
   const byExternalId = searchOneBy('external_id', key);
