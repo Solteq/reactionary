@@ -19,7 +19,8 @@ import * as z from 'zod';
 import type { MagentoClient } from '../core/client.js';
 import type { MagentoStoreFactory } from '../factories/store/store.factory.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
-import type { MagentoSource } from '../schema/magento.types.js';
+import { MagentoStoreSourceSchema, type MagentoStoreSource } from '../schema/magento.schema.js';
+import type { MagentoSource, MagentoSourceList } from '../schema/magento.types.js';
 
 const debug = createDebug('reactionary:magento:store');
 
@@ -49,15 +50,24 @@ function haversineKm(
 
 /**
  * Stores are Magento MSI inventory sources. MSI has no geo query, so every
- * enabled source is read over the admin channel and the proximity filter
+ * source is read over the admin channel and the proximity filter
  * (radius in kilometres, like commercetools), nearest-first sort and limit
  * are applied in memory. Sources without coordinates are never returned.
+ *
+ * The usable sources are cached for an hour as one entry, shared by every
+ * query. To read them again sooner, invalidate the dependency id
+ * `magento_inventory_sources:{baseUrl}/rest/{storeCode}`.
  */
 export class MagentoStoreCapability<
   TFactory extends StoreFactory = MagentoStoreFactory,
 > extends StoreCapability<StoreFactoryOutput<TFactory>> {
   protected config: MagentoConfiguration;
   protected factory: StoreFactoryWithOutput<TFactory>;
+
+  /** The source fields that are cached and given to the factory. */
+  protected sourceSchema: typeof MagentoStoreSourceSchema = MagentoStoreSourceSchema;
+
+  protected sourcesTimeToLiveInSeconds = 60 * 60;
 
   constructor(
     config: MagentoConfiguration,
@@ -78,13 +88,10 @@ export class MagentoStoreCapability<
   public override async queryByProximity(
     payload: StoreQueryByProximity,
   ): Promise<Result<Array<StoreFactoryOutput<TFactory>>>> {
-    const sources = await this.fetchAllSources();
+    const sources = await this.getStoreSources();
 
-    const nearby: Array<{ source: MagentoSource; distance: number }> = [];
+    const nearby: Array<{ source: MagentoStoreSource; distance: number }> = [];
     for (const source of sources) {
-      if (!source.enabled || source.latitude == null || source.longitude == null) {
-        continue;
-      }
       const distance = haversineKm(
         payload.latitude,
         payload.longitude,
@@ -106,17 +113,73 @@ export class MagentoStoreCapability<
     );
   }
 
-  protected async fetchAllSources(): Promise<MagentoSource[]> {
-    const sources: MagentoSource[] = [];
+  protected async getStoreSources(): Promise<MagentoStoreSource[]> {
+    const cached = await this.readCachedSources();
+    if (cached) {
+      return cached;
+    }
+
+    const { sources, complete } = await this.fetchAllSources();
+    const storeSources = sources
+      .filter((source) => this.isUsableSource(source))
+      .map((source) => this.sourceSchema.parse(source));
+
+    if (complete) {
+      await this.cacheSources(storeSources);
+    }
+    return storeSources;
+  }
+
+  protected isUsableSource(source: MagentoSource): boolean {
+    return !!source.enabled && source.latitude != null && source.longitude != null;
+  }
+
+  protected getSourcesCacheKey(): string {
+    const fields = Object.keys(this.sourceSchema.shape).sort().join(',');
+    return `${this.getSourcesDependencyId()}:${fields}`;
+  }
+
+  protected getSourcesDependencyId(): string {
+    return `magento_inventory_sources:${this.config.baseUrl}/rest/${this.config.storeCode}`;
+  }
+
+  protected async readCachedSources(): Promise<MagentoStoreSource[] | null> {
+    try {
+      return await this.cache.get(this.getSourcesCacheKey(), z.array(this.sourceSchema));
+    } catch (err) {
+      debug('reading the cached sources failed: %O', err);
+      return null;
+    }
+  }
+
+  protected async cacheSources(sources: MagentoStoreSource[]): Promise<void> {
+    try {
+      await this.cache.put(this.getSourcesCacheKey(), sources, {
+        ttlSeconds: this.sourcesTimeToLiveInSeconds,
+        dependencyIds: [this.getSourcesDependencyId()],
+      });
+    } catch (err) {
+      debug('caching the sources failed: %O', err);
+    }
+  }
+
+  protected async fetchAllSources(): Promise<MagentoSourceList> {
+    const sources = new Map<string, MagentoSource>();
     for (let page = 1; ; page++) {
       const params = new URLSearchParams();
       params.set('searchCriteria[pageSize]', String(SOURCES_PAGE_SIZE));
       params.set('searchCriteria[currentPage]', String(page));
       const response = await this.magentoApi.searchInventorySources(params);
-      const items = response.items ?? [];
-      sources.push(...items);
-      if (items.length === 0 || sources.length >= (response.total_count ?? 0)) {
-        return sources;
+
+      const sizeBefore = sources.size;
+      for (const source of response.items ?? []) {
+        sources.set(source.source_code, source);
+      }
+
+      const complete =
+        response.total_count !== undefined && sources.size >= response.total_count;
+      if (complete || sources.size === sizeBefore) {
+        return { sources: [...sources.values()], complete };
       }
     }
   }

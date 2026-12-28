@@ -492,3 +492,9 @@ export interface MagentoSourceSearchResult {
   items?: MagentoSource[];
   total_count?: number;
 }
+
+export interface MagentoSourceList {
+  sources: MagentoSource[];
+  /** Whether every source Magento counted was read. */
+  complete: boolean;
+}
