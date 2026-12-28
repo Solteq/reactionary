@@ -55,6 +55,10 @@ export class MagentoProductAssociationsCapability<
     this.factory = factory;
   }
 
+  protected resolveProductSku(key: string): Promise<string | null> {
+    return resolveProductSku(this.magentoApi, key, this.config.productKeyField);
+  }
+
   protected getAccessoriesLinkType(): MagentoProductLinkType {
     return 'related';
   }
@@ -72,7 +76,7 @@ export class MagentoProductAssociationsCapability<
     linkType: MagentoProductLinkType,
     maxNumberOfAssociations: number,
   ): Promise<MagentoProduct[]> {
-    const sku = await resolveProductSku(this.magentoApi, forProduct.key);
+    const sku = await this.resolveProductSku(forProduct.key);
     if (!sku) {
       return [];
     }

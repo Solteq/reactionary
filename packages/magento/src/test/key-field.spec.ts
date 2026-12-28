@@ -1,9 +1,12 @@
 import type { ProductSearchQueryByTerm } from '@reactionary/core';
-import { MemoryCache, createInitialRequestContext } from '@reactionary/core';
+import { MemoryCache, ProductSchema, createInitialRequestContext } from '@reactionary/core';
 import type { MockInstance } from 'vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MagentoProductCapability } from '../capabilities/product.capability.js';
+import { MagentoClient } from '../core/client.js';
 import { withMagentoCapabilities } from '../core/initialize.js';
-import type { MagentoConfiguration } from '../schema/configuration.schema.js';
+import { MagentoProductFactory } from '../factories/product/product.factory.js';
+import { MagentoConfigurationSchema, type MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoCategory, MagentoProduct } from '../schema/magento.types.js';
 
 const baseConfig: MagentoConfiguration = {
@@ -260,5 +263,134 @@ describe('the key field of products and categories', () => {
       ]);
       expect(requests[3]).toContain('[field]=category_id&searchCriteria[filterGroups][0][filters][0][value]=11&');
     });
+  });
+
+  it('treats external_id like nothing set', async () => {
+    const client = shop({ productKeyField: 'external_id', categoryKeyField: 'external_id' });
+    expect(await searchKeys(client)).toEqual(['1', '2', '3']);
+    expect(await slugKeys(client)).toEqual(['PIM-1', '2', 'PIM-3']);
+    expect(unwrap(await client.category.getById({ id: { key: '500' } })).identifier.key).toBe('500');
+  });
+
+  it('refuses an unknown field', () => {
+    expect(() => shop({ productKeyField: 'pim_id' as 'sku' })).toThrow();
+  });
+
+  describe.each([
+    { field: 'entity_id' as const, keys: ['1', '2', '3'] },
+    { field: 'sku' as const, keys: ['SKU-A', 'SKU-B', 'SKU-C'] },
+  ])('with productKeyField $field', ({ field, keys }) => {
+    let client: Shop;
+
+    beforeEach(() => {
+      hasExternalIdAttribute = false;
+      client = shop({ productKeyField: field });
+    });
+
+    it('emits that field everywhere', async () => {
+      expect(await searchKeys(client)).toEqual(keys);
+      expect(await slugKeys(client)).toEqual(keys);
+      expect(await accessoryKeys(client, keys[0])).toEqual(keys.slice(1));
+      expect(await relatedKeys(client, keys[0])).toEqual(keys.slice(1));
+    });
+
+    it('finds each emitted key again with one request', async () => {
+      for (const key of await searchKeys(client)) {
+        requests.length = 0;
+        expect(unwrap(await client.product.getById({ identifier: { key } })).identifier.key).toBe(key);
+        expect(requests).toEqual([`/products?${eq(field, key)}&searchCriteria[currentPage]=1`]);
+      }
+    });
+
+    it('never looks at external_id', async () => {
+      const product = { key: 'PIM-1' };
+      expect(unwrap(await client.product.getById({ identifier: product })).mainVariant.identifier.sku).toBe('');
+      await client.productAssociations.getAccessories({ forProduct: product, numberOfAccessories: 5 });
+      await client.productReviews.getRatingSummary({ product });
+      expect(requests.join()).not.toContain('external_id');
+    });
+
+    it('reads the reviews of an emitted key', async () => {
+      expect(unwrap(await client.productReviews.getRatingSummary({ product: { key: keys[0] } })).averageRating).toBe(4);
+    });
+  });
+
+  it('does not find a product or category by the leading digits of a key', async () => {
+    const client = shop({ productKeyField: 'entity_id', categoryKeyField: 'entity_id' });
+    expect(unwrap(await client.product.getById({ identifier: { key: '2-b' } })).mainVariant.identifier.sku).toBe('');
+    expect((await client.category.getById({ id: { key: '10-b' } })).success).toBe(false);
+    expect(await accessoryKeys(client, '1-b')).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it('gives a failed SKU lookup back as an error and does not cache it', async () => {
+    const client = shop({ productKeyField: 'entity_id' });
+    fetchSpy.mockImplementationOnce(async () => json({ message: 'down' }, 503));
+    const accessories = () => client.productAssociations.getAccessories({ forProduct: { key: '1' }, numberOfAccessories: 5 });
+    expect((await accessories()).success).toBe(false);
+    expect(unwrap(await accessories())).toHaveLength(2);
+  });
+
+  describe('with categoryKeyField entity_id', () => {
+    let client: Shop;
+
+    beforeEach(() => {
+      hasExternalIdAttribute = false;
+      client = shop({ categoryKeyField: 'entity_id' });
+    });
+
+    it('emits the id for a category, its parent and its breadcrumb', async () => {
+      const path = unwrap(await client.category.getBreadcrumbPathToCategory({ id: { key: '12' } }));
+      expect(path.map(keyAndParent)).toEqual([
+        ['10', undefined],
+        ['11', '10'],
+        ['12', '11'],
+      ]);
+      const top = unwrap(await client.category.findTopCategories({ paginationOptions }));
+      expect(top.items.map(keyAndParent)).toEqual([['10', undefined]]);
+    });
+
+    it('finds each emitted key and its children again, without reading the parents', async () => {
+      expect(keyAndParent(unwrap(await client.category.getById({ id: { key: '12' } })))).toEqual(['12', '11']);
+      expect(requests).toEqual([`/categories/list?${eq('entity_id', '12')}`]);
+      const children = unwrap(await client.category.findChildCategories({ parentId: { key: '11' }, paginationOptions }));
+      expect(children.items.map(keyAndParent)).toEqual([['12', '11']]);
+      expect((await client.category.findChildCategories({ parentId: { key: '99' }, paginationOptions })).success).toBe(false);
+    });
+
+    it('never looks a collection or a trending category up by external_id', async () => {
+      await client.productRecommendations.getCollection({ collectionName: 'Eleven', numberOfRecommendations: 5 });
+      await client.productRecommendations.getRecommendations({
+        algorithm: 'trendingInCategory',
+        sourceCategory: { key: '12' },
+        numberOfRecommendations: 5,
+      });
+      expect(requests.at(-1)).toContain('[field]=category_id&searchCriteria[filterGroups][0][filters][0][value]=12&');
+      expect(requests.join()).not.toContain('external_id');
+    });
+  });
+
+  it('lets a store override the lookup', async () => {
+    class BySlugCapability extends MagentoProductCapability {
+      protected override async findProductByKey(key: string) {
+        const result = await this.magentoApi.searchProducts(
+          new URLSearchParams({
+            'searchCriteria[filterGroups][0][filters][0][field]': 'url_key',
+            'searchCriteria[filterGroups][0][filters][0][value]': key,
+          }),
+        );
+        return result.items[0];
+      }
+    }
+    const config = MagentoConfigurationSchema.parse(baseConfig);
+    const context = createInitialRequestContext();
+    const capability = new BySlugCapability(
+      config,
+      new MemoryCache(),
+      context,
+      new MagentoClient(config, context),
+      new MagentoProductFactory(ProductSchema, config),
+    );
+    expect(unwrap(await capability.getById({ identifier: { key: 'b' } })).mainVariant.identifier.sku).toBe('SKU-B');
   });
 });

@@ -1,5 +1,9 @@
 import type { MagentoClient } from '../core/client.js';
 import type {
+  MagentoCategoryKeyField,
+  MagentoProductKeyField,
+} from '../schema/configuration.schema.js';
+import type {
   MagentoCategory,
   MagentoProduct,
 } from '../schema/magento.types.js';
@@ -19,17 +23,39 @@ function singleFilter(
   return params;
 }
 
-/**
- * Reactionary addresses products by their `external_id`, while the Magento
- * catalogue endpoints key off SKU. Falls back to `entity_id` and finally to
- * treating the key as a SKU directly.
- */
+export function searchOneBy(field: string, value: string): URLSearchParams {
+  const params = singleFilter(field, value);
+  params.set('searchCriteria[pageSize]', '1');
+  return params;
+}
+
+export function searchOneByKey(
+  keyField: MagentoProductKeyField | MagentoCategoryKeyField,
+  key: string,
+): URLSearchParams | null {
+  // MySQL compares entity_id with the leading digits of a string, so '56-abc' would find 56.
+  if (keyField === 'entity_id' && !/^[1-9]\d*$/.test(key)) {
+    return null;
+  }
+  return searchOneBy(keyField, key);
+}
+
+/** The Magento catalogue endpoints key off SKU, so a product key is resolved to one. */
 export async function resolveProductSku(
   magentoApi: MagentoClient,
   key: string,
+  keyField: MagentoProductKeyField = 'external_id',
 ): Promise<string | null> {
-  const byExternalId = singleFilter('external_id', key);
-  byExternalId.set('searchCriteria[pageSize]', '1');
+  if (keyField === 'sku') {
+    return key;
+  }
+  if (keyField === 'entity_id') {
+    const params = searchOneByKey(keyField, key);
+    const found = params ? await magentoApi.searchProducts(params) : undefined;
+    return found?.items?.[0]?.sku ?? null;
+  }
+
+  const byExternalId = searchOneBy('external_id', key);
 
   try {
     const result = await magentoApi.searchProducts(byExternalId);
@@ -42,8 +68,7 @@ export async function resolveProductSku(
   }
 
   if (/^\d+$/.test(key)) {
-    const byEntityId = singleFilter('entity_id', key);
-    byEntityId.set('searchCriteria[pageSize]', '1');
+    const byEntityId = searchOneBy('entity_id', key);
     try {
       const result = await magentoApi.searchProducts(byEntityId);
       const product = result.items?.[0];
@@ -92,19 +117,21 @@ export async function fetchProductsInCategory(
   return result.items ?? [];
 }
 
-/**
- * Magento has no notion of a product collection, so a collection name is
- * resolved against the category tree by `external_id`, `url_key` and `name`.
- */
+/** Magento has no notion of a product collection, so a collection name is resolved against the category tree. */
 export async function findCategoryByName(
   magentoApi: MagentoClient,
   collectionName: string,
+  keyField: MagentoCategoryKeyField = 'external_id',
 ): Promise<MagentoCategory | null> {
   const client = await magentoApi.getClient();
 
-  for (const field of ['external_id', 'url_key', 'name']) {
-    const params = singleFilter(field, collectionName);
-    params.set('searchCriteria[pageSize]', '1');
+  const searches = [
+    searchOneByKey(keyField, collectionName),
+    searchOneBy('url_key', collectionName),
+    searchOneBy('name', collectionName),
+  ].filter((params) => params !== null);
+
+  for (const params of searches) {
     try {
       const response = await client.store.category.list(params);
       const category = response.items?.[0];
@@ -112,7 +139,7 @@ export async function findCategoryByName(
         return category;
       }
     } catch {
-      // try the next field
+      // try the next search
     }
   }
 

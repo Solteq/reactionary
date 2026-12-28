@@ -12,7 +12,9 @@ import {
   type RequestContext,
 } from '@reactionary/core';
 import type * as z from 'zod';
+import type { MagentoCategoryKeyField } from '../../schema/configuration.schema.js';
 import type { MagentoCategory, MagentoCategorySearchResult } from '../../schema/magento.types.js';
+import { getCategoryKey } from '../../utils/magento-category.js';
 import { parseMagentoSeo } from '../../utils/seo.js';
 
 export interface MagentoCategoryPaginatedInput extends MagentoCategorySearchResult {
@@ -31,6 +33,7 @@ export class MagentoCategoryFactory<
   constructor(
     categorySchema: TCategorySchema,
     categoryPaginatedResultSchema: TCategoryPaginatedSchema,
+    protected readonly keyField?: MagentoCategoryKeyField,
   ) {
     this.categorySchema = categorySchema;
     this.categoryPaginatedResultSchema = categoryPaginatedResultSchema;
@@ -41,7 +44,7 @@ export class MagentoCategoryFactory<
     data: MagentoCategory,
   ): z.output<TCategorySchema> {
     const identifier = CategoryIdentifierSchema.parse({
-      key: String(data.custom_attributes?.find((a) => a.attribute_code === 'external_id')?.value || data.id),
+      key: getCategoryKey(data, this.keyField),
     });
 
     const name = data.name || '';

@@ -51,6 +51,10 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     this.config = config;
   }
 
+  protected resolveProductSku(key: string): Promise<string | null> {
+    return resolveProductSku(this.magentoApi, key, this.config.productKeyField);
+  }
+
   protected getRelatedLinkType(): MagentoProductLinkType {
     return 'related';
   }
@@ -86,7 +90,7 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     linkType: MagentoProductLinkType,
     numberOfRecommendations: number,
   ): Promise<MagentoProduct[]> {
-    const sku = await resolveProductSku(this.magentoApi, sourceProduct.key);
+    const sku = await this.resolveProductSku(sourceProduct.key);
     if (!sku) {
       return [];
     }
@@ -119,6 +123,7 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     const category = await findCategoryByName(
       this.magentoApi,
       query.collectionName,
+      this.config.categoryKeyField,
     );
 
     if (!category) {
@@ -179,14 +184,18 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     );
   }
 
+  protected async resolveCategoryId(key: string): Promise<string> {
+    if (this.config.categoryKeyField === 'entity_id') {
+      return key;
+    }
+    const category = await findCategoryByName(this.magentoApi, key);
+    return category ? String(category.id) : key;
+  }
+
   protected override async getTrendingInCategoryRecommendations(
     query: ProductRecommendationAlgorithmTrendingInCategoryQuery,
   ): Promise<ProductRecommendation[]> {
-    const category = await findCategoryByName(
-      this.magentoApi,
-      query.sourceCategory.key,
-    );
-    const categoryId = category ? String(category.id) : query.sourceCategory.key;
+    const categoryId = await this.resolveCategoryId(query.sourceCategory.key);
 
     try {
       const products = await fetchProductsInCategory(
