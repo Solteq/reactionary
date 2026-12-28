@@ -70,23 +70,15 @@ export class MagentoCategoryCapability<
     payload: CategoryQueryById,
   ): Promise<Result<CategoryFactoryCategoryOutput<TFactory>, NotFoundError>> {
     const client = await this.magentoApi.getClient();
-    try {
-      const response = await this.findCategoryByKey(client, payload.id.key);
-      if (!response) {
-        return error<NotFoundError>({
-          type: 'NotFound',
-          identifier: payload,
-        });
-      }
-      const cleanedResponse = await this.cleanupParentPointersForCategory(response);
-      return success(await this.factory.parseCategory(this.context, cleanedResponse));
-    } catch (e) {
-      debug('Error getting category by id', e);
+    const response = await this.findCategoryByKey(client, payload.id.key);
+    if (!response) {
       return error<NotFoundError>({
         type: 'NotFound',
         identifier: payload,
       });
     }
+    const cleanedResponse = await this.cleanupParentPointersForCategory(response);
+    return success(await this.factory.parseCategory(this.context, cleanedResponse));
   }
 
   @Reactionary({
@@ -103,24 +95,16 @@ export class MagentoCategoryCapability<
     params.set('searchCriteria[filterGroups][0][filters][0][condition_type]', 'eq');
     params.set('searchCriteria[pageSize]', '1');
 
-    try {
-      const response = await client.store.category.list(params);
-      if (!response.items || response.items.length === 0) {
-        return error<NotFoundError>({
-          type: 'NotFound',
-          identifier: payload,
-        });
-      }
-      return success(
-        await this.factory.parseCategory(this.context, await this.cleanupParentPointersForCategory(response.items[0]))
-      );
-    } catch (e) {
-      debug('Error getting category by slug', e);
+    const response = await client.store.category.list(params);
+    if (!response.items || response.items.length === 0) {
       return error<NotFoundError>({
         type: 'NotFound',
         identifier: payload,
       });
     }
+    return success(
+      await this.factory.parseCategory(this.context, await this.cleanupParentPointersForCategory(response.items[0]))
+    );
   }
 
 

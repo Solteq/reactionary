@@ -87,7 +87,7 @@ class MagentoRest {
     private storeCode: string,
     private getAuthHeader: () => Promise<Record<string, string>>
   ) {
-      this.apiUrl = `${this.baseUrl}/rest/${this.storeCode}`;
+      this.apiUrl = `${this.baseUrl.replace(/\/+$/, '')}/rest/${this.storeCode}`;
    }
 
   private normalizeUrl(path: string) {
