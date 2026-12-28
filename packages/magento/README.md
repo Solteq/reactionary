@@ -21,7 +21,7 @@ withMagentoCapabilities(
 ```
 
 - With `entity_id` or `sku` there is no fallback: a key is looked up by that field only.
-- With `entity_id`, only enabled products and active categories below `rootCategoryId` resolve. A product that is not visible individually, such as a variant, does resolve: `getBySKU` returns it too, and associations can name it.
+- With `entity_id`, only enabled products and active categories in the tree of `rootCategoryId` resolve. A product that is not visible individually, such as a variant, does resolve: `getBySKU` returns it too, and associations can name it.
 - With `entity_id`, the `product.key` of a cart item is not a key you can look up. A Magento cart item carries the SKU and no product id, so `product.key` is the SKU whatever the setting is. Use `variant.sku` with `getBySKU`, or set `productKeyField` to `sku`.
 - With `external_id`, a product or category that has none gets its numeric id as key, and that key is not found again. Search results, the category filter of a search and `parentCategories` of a product use the numeric id.
 - Caches and search indexes hold keys. Clear or rebuild them when you change the setting.

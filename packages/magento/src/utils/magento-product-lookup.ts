@@ -30,7 +30,7 @@ export function searchOneBy(field: string, value: string): URLSearchParams {
   return params;
 }
 
-function searchOneByEntityId(key: string, enabledField: 'status' | 'is_active'): URLSearchParams | null {
+function searchEnabledByEntityId(key: string, enabledField: 'status' | 'is_active'): URLSearchParams | null {
   // MySQL compares entity_id with the leading digits of a string, so '56-abc' would find 56.
   if (!/^[1-9]\d*$/.test(key)) {
     return null;
@@ -42,22 +42,20 @@ function searchOneByEntityId(key: string, enabledField: 'status' | 'is_active'):
   return params;
 }
 
-/** By `entity_id` only enabled products resolve. That includes variants, which are not visible individually. */
 export function searchProductByKey(
   key: string,
   keyField: MagentoProductKeyField = 'external_id',
 ): URLSearchParams | null {
-  return keyField === 'entity_id' ? searchOneByEntityId(key, 'status') : searchOneBy(keyField, key);
+  return keyField === 'entity_id' ? searchEnabledByEntityId(key, 'status') : searchOneBy(keyField, key);
 }
 
-/** By `entity_id` only active categories below the configured root resolve. */
 export async function fetchCategoryByKey(
   client: Magento,
   key: string,
   config: MagentoConfiguration,
 ): Promise<MagentoCategory | null> {
   const byEntityId = config.categoryKeyField === 'entity_id';
-  const params = byEntityId ? searchOneByEntityId(key, 'is_active') : searchOneBy('external_id', key);
+  const params = byEntityId ? searchEnabledByEntityId(key, 'is_active') : searchOneBy('external_id', key);
   if (!params) {
     return null;
   }
