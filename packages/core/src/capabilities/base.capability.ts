@@ -3,6 +3,7 @@ import { type RequestContext } from '../schemas/session.schema.js';
 import type { ResolvedReactionaryTelemetry } from '../schemas/models/telemetry.model.js';
 import { telemetryFor } from '../metrics/telemetry.js';
 import { hasher } from "node-object-hash";
+import { hashContent } from '../cache/content-hash.js';
 import {
   REACTIONARY_ENTRYPOINT_METADATA,
   type ReactionaryEntrypointMetadata,
@@ -55,9 +56,7 @@ export abstract class BaseCapability {
   }
 
   protected generateCacheKeyForQuery(scope: string, query: object, locale: string, currency: string): string {
-    const h = hasher({ sort: true, coerce: false });
-
-    const queryHash = h.hash(query );
+    const queryHash = hashContent(query);
 
     // TODO: This really should include the internationalization parts as well (locale, currency, etc), or at least provide the option
     // for specifying in the decorator whether they do (eg categories don't really seem to depend on currency...)
