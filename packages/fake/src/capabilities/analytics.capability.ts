@@ -1,14 +1,20 @@
-import type {
-  AnalyticsMutation,
-  Cache,
-  RequestContext} from '@reactionary/core';
 import {
-  AnalyticsCapability
+  AnalyticsProvider,
+  type AnalyticsEventType,
+  type AnalyticsOutcome,
+  type AnalyticsPurpose,
+  type Cache,
+  type RequestContext,
 } from '@reactionary/core';
-import type * as z from 'zod';
 import type { FakeConfiguration } from '../schema/configuration.schema.js';
 
-export class FakeAnalyticsCapability extends AnalyticsCapability {
+/**
+ * Analytics provider for fake-backed clients. It subscribes to everything and ignores it all.
+ */
+export class FakeAnalyticsCapability extends AnalyticsProvider {
+  public readonly types: ReadonlyArray<AnalyticsEventType | `${string}*`> = ['*'];
+  public readonly purpose: AnalyticsPurpose = 'necessary';
+
   protected config: FakeConfiguration;
 
   constructor(config: FakeConfiguration, cache: Cache, context: RequestContext) {
@@ -17,7 +23,11 @@ export class FakeAnalyticsCapability extends AnalyticsCapability {
     this.config = config;
   }
 
-  public override async track(event: AnalyticsMutation) {
-    return this.ignored();
+  protected override getResourceName(): string {
+    return 'fake-analytics';
+  }
+
+  public async handle(): Promise<AnalyticsOutcome> {
+    return 'ignored';
   }
 }

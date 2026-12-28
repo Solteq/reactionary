@@ -17,6 +17,8 @@ import {
   type ProductOption,
   type ProductVariant,
   type RequestContext,
+  ProductComplianceDataSchema,
+  type ProductComplianceData,
 } from '@reactionary/core';
 import type * as z from 'zod';
 import type {
@@ -24,6 +26,7 @@ import type {
   HclProductAttribute,
   HclProductAttributeValue,
 } from '../../schema/hcl.schema.js';
+import { parseHclSeo } from '../../core/seo.js';
 
 const USAGE_DEFINING = 'Defining';
 const USAGE_DESCRIPTIVE = 'Descriptive';
@@ -177,6 +180,12 @@ export class HclProductFactory<
     this.productSchema = productSchema;
   }
 
+
+  protected parseComplianceData(context: RequestContext, data: HclProductResponse): ProductComplianceData {
+    return ProductComplianceDataSchema.parse({});
+  }
+
+
   public parseProduct(
     _context: RequestContext,
     data: HclProductResponse,
@@ -228,6 +237,10 @@ export class HclProductFactory<
       options,
       mainVariant,
       variants,
+      complianceData: this.parseComplianceData(_context, data),
+      concepts: [],
+      flags: [],
+      seo: parseHclSeo(data.seoPage),
     } satisfies Product;
 
     return this.productSchema.parse(result);

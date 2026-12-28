@@ -1,3 +1,4 @@
+import { PROTOCOL_DATA_FIELD, parseProtocolDataField } from '../../core/payment-protocol-data.js';
 import type {
   Address as CTAddress,
   Cart as CTCart,
@@ -32,6 +33,9 @@ import {
   type ShippingInstruction,
   type ShippingMethod,
   type ShippingMethodIdentifier,
+  type StoreIdentifier,
+  fromMinorUnits,
+  toMinorUnits,
 } from '@reactionary/core';
 import type * as z from 'zod';
 import type {
@@ -39,6 +43,11 @@ import type {
   CommercetoolsCheckoutIdentifier,
 } from '../../schema/commercetools.schema.js';
 import { getLanguageCodeFromLocale } from '../../core/locale-utils.js';
+import {
+  PICKUP_STORE_FIELD,
+  SHIPPING_PROTOCOL_DATA_FIELD,
+  parseShippingProtocolDataField,
+} from '../../core/shipping-protocol-data.js';
 
 export class CommercetoolsCheckoutFactory<
   TCheckoutSchema extends AnyCheckoutSchema = typeof CheckoutSchema,
@@ -102,27 +111,27 @@ export class CommercetoolsCheckoutFactory<
 
     const price = {
       totalTax: {
-        value: taxTotal / 100,
+        value: fromMinorUnits(taxTotal, currency),
         currency,
       },
       totalDiscount: {
-        value: discountTotal / 100,
+        value: fromMinorUnits(discountTotal, currency),
         currency,
       },
       totalSurcharge: {
-        value: surchargeTotal / 100,
+        value: fromMinorUnits(surchargeTotal, currency),
         currency,
       },
       totalShipping: {
-        value: shippingTotal / 100,
+        value: fromMinorUnits(shippingTotal, currency),
         currency,
       },
       totalProductPrice: {
-        value: productTotal / 100,
+        value: fromMinorUnits(productTotal, currency),
         currency,
       },
       grandTotal: {
-        value: grandTotal / 100,
+        value: fromMinorUnits(grandTotal, currency),
         currency,
       },
     } satisfies CostBreakDown;
@@ -173,6 +182,7 @@ export class CommercetoolsCheckoutFactory<
     } satisfies ShippingMethodIdentifier;
 
     const rate = data.zoneRates[0]?.shippingRates.find(x => x.isMatching);
+    const shippingCurrency = (rate?.price.currencyCode ?? context.languageContext.currencyCode) as Currency;
 
     const result = {
       deliveryTime: '',
@@ -180,8 +190,8 @@ export class CommercetoolsCheckoutFactory<
       identifier,
       name: data.name,
       price: {
-        value: (rate?.price.centAmount || 0) / 100,
-        currency: rate?.price.currencyCode as Currency
+        value: fromMinorUnits(rate?.price.centAmount || 0, shippingCurrency),
+        currency: shippingCurrency,
       }
     } satisfies ShippingMethod;
 
@@ -212,19 +222,19 @@ export class CommercetoolsCheckoutFactory<
       quantity: remoteItem.quantity,
       price: {
         unitPrice: {
-          value: unitPrice / 100,
+          value: fromMinorUnits(unitPrice, currency),
           currency,
         },
         unitDiscount: {
-          value: unitDiscount / 100,
+          value: fromMinorUnits(unitDiscount, currency),
           currency,
         },
         totalPrice: {
-          value: totalPrice / 100,
+          value: fromMinorUnits(totalPrice, currency),
           currency,
         },
         totalDiscount: {
-          value: totalDiscount / 100,
+          value: fromMinorUnits(totalDiscount, currency),
           currency,
         },
       },
@@ -245,12 +255,15 @@ export class CommercetoolsCheckoutFactory<
     if (!shippingAddress && !shippingInstruction.pickupPoint) return false;
     if (paymentInstructions.length === 0) return false;
 
+    // Compare in minor units, as summing decimal amounts is not exact
+    // Only payments in the currency of the total count: minor units of different currencies cannot be added
+    const currency = price.grandTotal.currency;
     const authorizedPayments = paymentInstructions
-      .filter((paymentInstruction) => paymentInstruction.status === 'authorized')
-      .map((paymentInstruction) => paymentInstruction.amount.value)
+      .filter((paymentInstruction) => paymentInstruction.status === 'authorized' && paymentInstruction.amount.currency === currency)
+      .map((paymentInstruction) => toMinorUnits(paymentInstruction.amount.value, currency))
       .reduce((sum, value) => sum + value, 0);
 
-    if (price.grandTotal.value !== authorizedPayments) return false;
+    if (toMinorUnits(price.grandTotal.value, currency) !== authorizedPayments) return false;
 
     return true;
   }
@@ -264,7 +277,7 @@ export class CommercetoolsCheckoutFactory<
     } satisfies PaymentInstructionIdentifier;
 
     const amount = {
-      value: data.amountPlanned.centAmount / 100,
+      value: fromMinorUnits(data.amountPlanned.centAmount, data.amountPlanned.currencyCode),
       currency: data.amountPlanned.currencyCode as Currency,
     } satisfies MonetaryAmount;
 
@@ -279,10 +292,11 @@ export class CommercetoolsCheckoutFactory<
     } satisfies PaymentMethodIdentifier;
 
     const customData = data.custom?.fields || {};
-    const protocolData = Object.keys(customData).map((key) => ({
-      key,
-      value: customData[key],
-    }));
+    const protocolData = Object.keys(customData).flatMap((key) =>
+      key === PROTOCOL_DATA_FIELD
+        ? parseProtocolDataField(customData[key])
+        : [{ key, value: customData[key] }],
+    );
 
     let status: PaymentStatus = 'pending';
     if (data.transactions && data.transactions.length > 0) {
@@ -329,6 +343,14 @@ export class CommercetoolsCheckoutFactory<
     const consentForUnattendedDelivery =
       data.custom?.fields['consentForUnattendedDelivery'] === 'true';
     const pickupPoint = data.custom?.fields['pickupPointId'] || '';
+    const pickupStoreKey = data.custom?.fields[PICKUP_STORE_FIELD];
+    const store: StoreIdentifier | undefined =
+      typeof pickupStoreKey === 'string' && pickupStoreKey.length > 0
+        ? { key: pickupStoreKey }
+        : undefined;
+    const protocolData = parseShippingProtocolDataField(
+      data.custom?.fields[SHIPPING_PROTOCOL_DATA_FIELD],
+    );
 
     const result = {
       shippingMethod: {
@@ -337,6 +359,8 @@ export class CommercetoolsCheckoutFactory<
       pickupPoint,
       instructions,
       consentForUnattendedDelivery,
+      store,
+      protocolData,
     } satisfies ShippingInstruction;
 
     return result;

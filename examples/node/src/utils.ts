@@ -9,7 +9,7 @@ import {
 
 import type { CommercetoolsConfiguration } from '@reactionary/commercetools';
 import { withCommercetoolsCapabilities } from '@reactionary/commercetools';
-import { withAlgoliaCapabilities } from '@reactionary/algolia';
+import { withAlgoliaCapabilities, type AlgoliaConfiguration } from '@reactionary/algolia';
 import { withMagentoCapabilities } from '@reactionary/magento';
 import type { MagentoConfiguration } from '@reactionary/magento';
 import { withMedusaCapabilities } from '@reactionary/medusa';
@@ -24,7 +24,8 @@ export function getAlgoliaTestConfiguration() {
     appId: process.env['ALGOLIA_APP_ID'] || '',
     indexName: process.env['ALGOLIA_INDEX'] || '',
     useRecommendationsForBots: process.env['ALGOLIA_USE_RECOMMENDATIONS_FOR_BOTS'] === 'true',
-  };
+    useBaseIndexNameForEnglishLocale: false,
+  } satisfies AlgoliaConfiguration;
 }
 
 export function getMeilisearchTestConfiguration() {
@@ -193,6 +194,7 @@ export function createClient(provider: PrimaryProvider, contextOverrides: Partia
           productSearch: { enabled: true },
           productRecommendations: { enabled: true },
           productAssociations: { enabled: true },
+          productAssets: { enabled: true },
           orderSearch: { enabled: true },
           store: { enabled: true },
           profile: { enabled: true },
@@ -231,6 +233,7 @@ export function createClient(provider: PrimaryProvider, contextOverrides: Partia
           price: { enabled: true },
           productSearch: { enabled: true },
           productAssociations: { enabled: true },
+          productAssets: { enabled: true },
           productReviews: { enabled: true },
           productList: { enabled: true },
           orderSearch: { enabled: true },

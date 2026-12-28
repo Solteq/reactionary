@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BaseCapability } from '../capabilities/base.capability.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BaseCapability,
+  getReactionaryEntrypoints,
+} from '../capabilities/base.capability.js';
 import type { RequestContext } from '../schemas/session.schema.js';
 import type { Cache } from '../cache/cache.interface.js';
 import {
@@ -66,6 +69,75 @@ export function createTestableCapability(
 }
 
 describe('@Reactionary decorator', () => {
+  describe('Entrypoint metadata', () => {
+    it('exposes runtime metadata for decorated methods', () => {
+      const inputSchema = z.object({ value: z.string() });
+      const outputSchema = z.object({ result: z.string() });
+      const capability = createTestableCapability({
+        cache: true,
+        inputSchema,
+        outputSchema,
+        title: 'Decorated function',
+        description: 'A decorated function exposed as metadata',
+      });
+
+      const entrypoints = getReactionaryEntrypoints(capability);
+
+      expect(entrypoints).toHaveLength(1);
+      expect(entrypoints[0]).toMatchObject({
+        capabilityName: 'TestableCapability',
+        methodName: 'decoratedFunction',
+        title: 'Decorated function',
+        description: 'A decorated function exposed as metadata',
+        cache: true,
+      });
+      expect(entrypoints[0].inputSchema).toBe(inputSchema);
+      expect(entrypoints[0].outputSchema).toBe(outputSchema);
+    });
+
+    it('prefers redecorated subclass method metadata over base metadata', () => {
+      const baseInputSchema = z.object({ base: z.string() });
+      const subclassInputSchema = z.object({ subclass: z.string() });
+      const baseOutputSchema = z.object({ baseResult: z.string() });
+      const subclassOutputSchema = z.object({ subclassResult: z.string() });
+
+      class BaseDecoratedCapability extends BaseCapability {
+        @Reactionary({
+          inputSchema: baseInputSchema,
+          outputSchema: baseOutputSchema,
+        })
+        public async decoratedFunction(): Promise<Result<unknown>> {
+          return success({ baseResult: 'base' });
+        }
+
+        protected getResourceName(): string {
+          return 'redecorated-capability';
+        }
+      }
+
+      class SubclassDecoratedCapability extends BaseDecoratedCapability {
+        @Reactionary({
+          inputSchema: subclassInputSchema,
+          outputSchema: subclassOutputSchema,
+        })
+        public override async decoratedFunction(): Promise<Result<unknown>> {
+          return success({ subclassResult: 'subclass' });
+        }
+      }
+
+      const capability = new SubclassDecoratedCapability(
+        new MemoryCache(),
+        createInitialRequestContext(),
+      );
+
+      const entrypoints = getReactionaryEntrypoints(capability);
+
+      expect(entrypoints).toHaveLength(1);
+      expect(entrypoints[0].inputSchema).toBe(subclassInputSchema);
+      expect(entrypoints[0].outputSchema).toBe(subclassOutputSchema);
+    });
+  });
+
   describe('Input validation', () => {
     it('should reject invalid input with a failure', async () => {
       const capability = createTestableCapability({
@@ -246,6 +318,129 @@ describe('@Reactionary decorator', () => {
       }
 
       expect(secondResult.meta.cache.hit).toBe(true);
+    });
+
+    it('should return the result and not leak a rejection when writing to the cache fails', async () => {
+      class FailingWriteCache extends MemoryCache {
+        public override async put(): Promise<void> {
+          throw new Error('Redis is down');
+        }
+      }
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on('unhandledRejection', onUnhandled);
+
+      try {
+        const capability = createTestableCapability({
+          cache: true,
+        });
+        capability.cache = new FailingWriteCache();
+
+        const result = await capability.decoratedFunction();
+
+        // Give a stray rejection the chance to surface.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(result.success).toBe(true);
+        expect(unhandled).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+        warn.mockRestore();
+      }
+    });
+
+    it('should treat a failing cache read as a miss and fall through to the provider', async () => {
+      class FailingReadCache extends MemoryCache {
+        public override async get(): Promise<never> {
+          throw new Error('Redis is down');
+        }
+      }
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        const capability = createTestableCapability({
+          cache: true,
+        });
+        capability.cache = new FailingReadCache();
+
+        const result = await capability.decoratedFunction();
+
+        expect(result.success).toBe(true);
+        if (result.success) {
+          expect(result.value).toBe('BASE');
+          expect(result.meta.cache.hit).toBe(false);
+        }
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('should survive a cache that throws synchronously', async () => {
+      class ThrowingCache extends MemoryCache {
+        public override get(): Promise<never> {
+          throw new Error('not even a promise');
+        }
+
+        public override put(): Promise<void> {
+          throw new Error('not even a promise');
+        }
+      }
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        const capability = createTestableCapability({
+          cache: true,
+        });
+        capability.cache = new ThrowingCache();
+
+        const result = await capability.decoratedFunction();
+
+        // Give a stray rejection the chance to surface.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(result.success).toBe(true);
+        // The failing read is logged, the failing write falls in the same interval.
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('should log a failing cache once per interval rather than once per call', async () => {
+      class FailingCache extends MemoryCache {
+        public override async get(): Promise<never> {
+          throw new Error('Redis is down');
+        }
+      }
+
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        const capability = createTestableCapability({
+          cache: true,
+        });
+        capability.cache = new FailingCache();
+
+        await capability.decoratedFunction();
+        await capability.decoratedFunction();
+        await capability.decoratedFunction();
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        vi.advanceTimersByTime(61_000);
+
+        await capability.decoratedFunction();
+        expect(warn).toHaveBeenCalledTimes(2);
+      } finally {
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 });

@@ -1,6 +1,14 @@
-import { getReactionaryCacheMeter } from '../metrics/metrics.js';
+import { getDisabledReactionaryCacheMeter, getReactionaryCacheMeter } from '../metrics/metrics.js';
 import type { Cache, CacheEntryOptions } from './cache.interface.js';
 import type * as z from 'zod';
+
+export interface NoOpCacheOptions {
+  /**
+   * Whether the cache records the cache metrics (every get a miss, items 0).
+   * Defaults to true.
+   */
+  metrics?: boolean;
+}
 
 /**
  * No-op cache implementation that never stores or returns data.
@@ -8,6 +16,13 @@ import type * as z from 'zod';
  */
 export class NoOpCache implements Cache {
   protected meter = getReactionaryCacheMeter();
+
+  constructor(options: NoOpCacheOptions = {}) {
+    if (options.metrics === false) {
+      this.meter = getDisabledReactionaryCacheMeter();
+    }
+  }
+
   public async get<T>(_key: string, _schema: z.ZodType<T>): Promise<T | null> {
     this.meter.misses.add(1, {
       'labels.cache_type': 'noop',

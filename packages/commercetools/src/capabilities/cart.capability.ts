@@ -1,3 +1,4 @@
+import * as z from 'zod';
 import type { BusinessUnitResourceIdentifier, CartDraft, CartUpdateAction, CustomerResourceIdentifier, CustomFieldsDraft, MyCartUpdateAction } from '@commercetools/platform-sdk';
 import type {
   Cache,
@@ -41,9 +42,10 @@ import {
   error,
   Reactionary,
   success,
+  toMinorUnits,
   type CartFactory,
   type CartFactoryCartOutput,
-  type CartFactoryWithOutput
+  type CartFactoryWithOutput,
 } from '@reactionary/core';
 import type { CommercetoolsAPI } from '../core/client.js';
 import type { CommercetoolsCartFactory } from '../factories/cart/cart.factory.js';
@@ -56,7 +58,11 @@ export class CommercetoolsCartCapability<
 > extends CartCapability<CartFactoryCartOutput<TFactory>, CartIdentifier> {
   protected config: CommercetoolsConfiguration;
   protected commercetools: CommercetoolsAPI;
-  protected expandedCartFields = ['discountCodes[*].discountCode'];
+  protected expandedCartFields = [
+    'discountCodes[*].discountCode',
+    'lineItems[*].discountedPricePerQuantity[*].discountedPrice.includedDiscounts[*].discount',
+    'discountOnTotalPrice.includedDiscounts[*].discount',
+  ];
   protected factory: CartFactoryWithOutput<TFactory>;
 
   constructor(
@@ -284,7 +290,7 @@ export class CommercetoolsCartCapability<
         ...(lineIdentifier.originalPrice && {
           externalPrice: {
             currencyCode: lineIdentifier.originalPrice.currency,
-            centAmount: Math.floor(lineIdentifier.originalPrice.value * 100),
+            centAmount: toMinorUnits(lineIdentifier.originalPrice.value, lineIdentifier.originalPrice.currency),
           },
         })
       },
@@ -297,6 +303,7 @@ export class CommercetoolsCartCapability<
   }
 
   @Reactionary({
+    inputSchema: z.undefined(),
     outputSchema: CartIdentifierSchema,
   })
   public override async getActiveCartId(): Promise<

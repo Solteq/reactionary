@@ -1,6 +1,7 @@
 import type {
   StoreProductCategory,
   StoreProductCategoryListResponse,
+  StoreProductImage,
 } from '@medusajs/types';
 import {
   CategoryIdentifierSchema,
@@ -14,8 +15,10 @@ import {
   type RequestContext,
   type CategoryQueryForTopCategories,
   type CategoryQueryForChildCategories,
+  type Image,
 } from '@reactionary/core';
 import type * as z from 'zod';
+import { parseMedusaSeo } from '../../utils/seo.js';
 
 export class MedusaCategoryFactory<
   TCategorySchema extends AnyCategorySchema = typeof CategorySchema,
@@ -35,7 +38,7 @@ export class MedusaCategoryFactory<
   }
 
   public parseCategory(
-    _context: RequestContext,
+    context: RequestContext,
     data: StoreProductCategory,
   ): z.output<TCategorySchema> {
     const identifier = CategoryIdentifierSchema.parse({
@@ -45,6 +48,17 @@ export class MedusaCategoryFactory<
     const name = data.name;
     const slug = data.handle;
     const text = data.description || '';
+    const images: Image[] =  [];
+
+    if (data.metadata) {
+      const metaDataImages = data.metadata['images'] as StoreProductImage[] || [];
+      images.push(...metaDataImages.map((img) => {
+          return {
+            sourceUrl: img.url,
+            altText: name || '',
+          } satisfies Image;
+      }));
+    }
     const parentCategory = data.parent_category_id
       ? { key: data.parent_category?.external_id || '' }
       : undefined;
@@ -55,7 +69,8 @@ export class MedusaCategoryFactory<
       slug,
       text,
       parentCategory,
-      images: [],
+      images,
+      seo: parseMedusaSeo(context, data.metadata),
     } satisfies Category;
 
     return this.categorySchema.parse(result);

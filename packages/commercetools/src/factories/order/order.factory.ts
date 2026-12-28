@@ -10,11 +10,12 @@ import {
   type OrderFactory,
   type OrderIdentifier,
   type OrderItem,
-  type OrderStatus,
   type ProductVariantIdentifier,
   type RequestContext,
+  fromMinorUnits,
 } from '@reactionary/core';
 import type * as z from 'zod';
+import { getOrderStatusFromOrderState } from '../../core/order-status.js';
 import type { CommercetoolsOrderIdentifier } from '../../schema/commercetools.schema.js';
 
 export class CommercetoolsOrderFactory<
@@ -49,44 +50,32 @@ export class CommercetoolsOrderFactory<
 
     const price = {
       totalTax: {
-        value: taxTotal / 100,
+        value: fromMinorUnits(taxTotal, currency),
         currency,
       },
       totalDiscount: {
-        value: discountTotal / 100,
+        value: fromMinorUnits(discountTotal, currency),
         currency,
       },
       totalSurcharge: {
-        value: surchargeTotal / 100,
+        value: fromMinorUnits(surchargeTotal, currency),
         currency,
       },
       totalShipping: {
-        value: shippingTotal / 100,
-        currency: data.shippingInfo?.price.currencyCode as Currency,
+        value: fromMinorUnits(shippingTotal, currency),
+        currency,
       },
       totalProductPrice: {
-        value: productTotal / 100,
+        value: fromMinorUnits(productTotal, currency),
         currency,
       },
       grandTotal: {
-        value: grandTotal / 100,
+        value: fromMinorUnits(grandTotal, currency),
         currency,
       },
     } satisfies CostBreakDown;
 
-    let orderStatus: OrderStatus = 'AwaitingPayment';
-    if (data.paymentState === 'Paid' && data.orderState === 'Confirmed') {
-      orderStatus = 'ReleasedToFulfillment';
-    }
-    if (data.shipmentState === 'Ready' && data.orderState === 'Confirmed') {
-      orderStatus = 'ReleasedToFulfillment';
-    }
-    if (
-      (data.shipmentState === 'Shipped' || data.shipmentState === 'Delivered') &&
-      data.orderState === 'Completed'
-    ) {
-      orderStatus = 'Shipped';
-    }
+    const orderStatus = getOrderStatusFromOrderState(data.orderState);
 
     const items: OrderItem[] = [];
     for (const remoteItem of data.lineItems) {
@@ -104,19 +93,19 @@ export class CommercetoolsOrderFactory<
 
       const linePrice = {
         unitPrice: {
-          value: unitPrice / 100,
+          value: fromMinorUnits(unitPrice, currency),
           currency,
         },
         unitDiscount: {
-          value: unitDiscount / 100,
+          value: fromMinorUnits(unitDiscount, currency),
           currency,
         },
         totalPrice: {
-          value: totalPrice / 100,
+          value: fromMinorUnits(totalPrice, currency),
           currency,
         },
         totalDiscount: {
-          value: totalDiscount / 100,
+          value: fromMinorUnits(totalDiscount, currency),
           currency,
         },
       } satisfies ItemCostBreakdown;

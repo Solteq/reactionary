@@ -16,6 +16,7 @@ import {
   type Result,
   Reactionary,
   success,
+  type Product,
 } from '@reactionary/core';
 import type { FakeConfiguration } from '../schema/configuration.schema.js';
 import { base, en, Faker } from '@faker-js/faker';
@@ -78,11 +79,13 @@ export class FakeProductCapability<
       locale: [en, base],
     });
 
+    const isOrganic = generator.datatype.boolean({ probability: 0.2});
+    const name = generator.commerce.productName();
     const result = {
       identifier: {
         key: body,
       },
-      name: generator.commerce.productName(),
+      name,
       slug: body,
       brand: '',
       longDescription: '',
@@ -105,7 +108,44 @@ export class FakeProductCapability<
       published: true,
       sharedAttributes: [],
       variants: [],
-    };
+      concepts: [],
+      flags: [],
+      complianceData: {
+        ce_marking: generator.datatype.boolean({ probability: 0.2}),
+        weee_symbol: generator.datatype.boolean({ probability: 0.2}),
+        additional_disclosures: generator.datatype.boolean({ probability: 0.2}) ? generator.lorem.sentence() : undefined,
+        composition: generator.datatype.boolean({ probability: 0.2}) ? generator.lorem.sentence() : undefined,
+        energy_class: generator.datatype.boolean({ probability: 0.2}) ? ['A','B','C','D','E','F','G'].at(generator.number.int({ min: 0, max: 6 })) : undefined,
+        garan_duration: generator.datatype.boolean({ probability: 0.1}) ? generator.number.int({ min: 3, max: 5}) * 12: undefined,
+        organic: {
+          is_organic: isOrganic,
+          certificate_url:  isOrganic ? generator.internet.url() : undefined,
+          agriculture_origin: isOrganic ? generator.location.country() : undefined,
+          control_body_code: isOrganic ? 'DKK-OEK-' + generator.number.int({ min: 1000, max: 9999 })   : undefined,
+          certification_type: isOrganic ? ['EU_ORGANIC_LEAF', 'GOTS', 'ECOCERT'].at(generator.number.int({ min: 0, max: 2 })) : undefined,
+        },
+        traceability: {
+          product_identifier: 'BATCH-' + generator.number.int({ min: 1000, max: 9999 }),
+          manufacturer: {
+            name: generator.company.name(),
+            postal_address: generator.location.streetAddress() + ' ' + generator.location.country() + '-' + generator.location.zipCode() + ' ' + generator.location.city(),
+            electronic_address: generator.internet.email({ provider: 'example.com' }),
+          },
+          eu_responsible_person: {
+            name: generator.company.name(),
+            postal_address: generator.location.streetAddress() + ' ' + generator.location.country() + '-' + generator.location.zipCode() + ' ' + generator.location.city(),
+            electronic_address: generator.internet.email({ provider: 'example.com' }),
+          }
+        }
+      },
+      // Authored on about half of the products, so both authored and derived values show up in demos.
+      seo: generator.datatype.boolean({ probability: 0.5 })
+        ? {
+            title: `${name} | Buy online`,
+            description: generator.lorem.sentence(),
+          }
+        : undefined,
+    } satisfies Product;
 
     return this.factory.parseProduct(this.context, result);
   }

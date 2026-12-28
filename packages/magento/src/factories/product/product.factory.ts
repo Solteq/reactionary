@@ -1,5 +1,6 @@
 import {
   CategoryIdentifierSchema,
+  ProductComplianceDataSchema,
   ProductIdentifierSchema,
   type AnyProductSchema,
   type Image,
@@ -7,6 +8,7 @@ import {
   type ProductAttribute,
   type ProductAttributeIdentifier,
   type ProductAttributeValueIdentifier,
+  type ProductComplianceData,
   type ProductFactory,
   type ProductSchema,
   type ProductVariant,
@@ -17,6 +19,7 @@ import type * as z from 'zod';
 import type { MagentoConfiguration } from '../../schema/configuration.schema.js';
 import type { MagentoProduct } from '../../schema/magento.types.js';
 import { getProductKey, parseDamImages } from '../../utils/magento-product.js';
+import { parseMagentoSeo } from '../../utils/seo.js';
 
 function getCustomAttribute(product: MagentoProduct, code: string): string | undefined {
   if (!product.custom_attributes) return undefined;
@@ -50,6 +53,11 @@ export class MagentoProductFactory<
     protected config: MagentoConfiguration,
   ) {
     this.productSchema = productSchema;
+  }
+
+
+  protected parseComplianceData(context: RequestContext, data: MagentoProduct): ProductComplianceData {
+    return ProductComplianceDataSchema.parse({});
   }
 
   public parseProduct(
@@ -96,6 +104,10 @@ export class MagentoProductFactory<
       sharedAttributes,
       slug,
       variants: [],
+      complianceData: this.parseComplianceData(_context, data),
+      concepts: [],
+      flags: [],
+      seo: parseMagentoSeo(data),
     } satisfies Product;
 
     return this.productSchema.parse(result);

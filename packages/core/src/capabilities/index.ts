@@ -1,4 +1,5 @@
 export * from './analytics.capability.js';
+export * from './analytics.provider.js';
 export * from './base.capability.js';
 export * from './cart.capability.js';
 export * from './category.capability.js';
@@ -15,6 +16,7 @@ export * from './order-search.capability.js';
 export * from './order.capability.js';
 export * from './price.capability.js';
 export * from './product-associations.capability.js';
+export * from './product-assets.capability.js';
 export * from './product-list.capability.js';
 export * from './product-recommendations.capability.js';
 export * from './product-reviews.capability.js';
@@ -22,3 +24,4 @@ export * from './product-search.capability.js';
 export * from './product.capability.js';
 export * from './profile.capability.js';
 export * from './store.capability.js';
+export * from './taxonomy.capability.js';

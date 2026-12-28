@@ -1,8 +1,14 @@
 import type { Tracer } from '@opentelemetry/api';
 import { SpanStatusCode, trace } from '@opentelemetry/api';
 import * as z from 'zod';
-import type { BaseCapability } from '../capabilities/index.js';
+import type { BaseCapability } from '../capabilities/base.capability.js';
+import {
+  REACTIONARY_ENTRYPOINT_METADATA,
+  type ReactionaryEntrypointMethod,
+} from './reactionary.metadata.js';
 import { getReactionaryMeter } from '../metrics/metrics.js';
+import { DEFAULT_REACTIONARY_TELEMETRY } from '../metrics/telemetry.js';
+import type { ResolvedReactionaryTelemetry } from '../schemas/models/telemetry.model.js';
 import { error, success, type Result } from '../schemas/result.js';
 import type {
   InvalidInputError,
@@ -12,6 +18,12 @@ import type {
 
 const TRACER_NAME = '@reactionary';
 const TRACER_VERSION = '0.0.1';
+
+/**
+ * A failing cache is reported at most once per decorated method within this
+ * interval, so an outage does not log once per request.
+ */
+const CACHE_FAILURE_LOG_INTERVAL_MS = 60_000;
 
 export function getTracer(): Tracer {
   return trace.getTracer(TRACER_NAME, TRACER_VERSION);
@@ -56,6 +68,16 @@ export class ReactionaryDecoratorOptions {
    * The schema for the primary output type, for validation purposes
    */
   public outputSchema: z.ZodType = z.unknown();
+
+  /**
+   * Optional human-readable title for external surfaces such as MCP tools.
+   */
+  public title: string | undefined = undefined;
+
+  /**
+   * Optional human-readable description for external surfaces such as MCP tools.
+   */
+  public description: string | undefined = undefined;
 }
 
 /**
@@ -76,6 +98,21 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
     const attributes = {
       'labels.scope': scope,
     };
+    let lastCacheFailureLoggedAt = Number.NEGATIVE_INFINITY;
+
+    // The cache is an optimisation, so a failing read is treated as a miss and
+    // a failing write is dropped. Only the first failure within
+    // CACHE_FAILURE_LOG_INTERVAL_MS is logged for this method. The interval is
+    // measured with the monotonic clock, which wall-clock adjustments do not move.
+    const reportCacheFailure = (message: string, err: unknown) => {
+      const now = performance.now();
+      if (now - lastCacheFailureLoggedAt < CACHE_FAILURE_LOG_INTERVAL_MS) {
+        return;
+      }
+      lastCacheFailureLoggedAt = now;
+      console.warn(message, err);
+    };
+
     if (!original) {
       throw new Error(
         '@Reactionary decorator may only be applied to methods on classes extending BaseCapability.'
@@ -86,26 +123,55 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
       const startTime = performance.now();
       let status = 'ok';
       let cacheStatus = 'miss';
+      // Resolved without throwing: a method called without its capability
+      // (`this` undefined) returns a Generic error from the try below.
+      let telemetry: ResolvedReactionaryTelemetry;
+      try {
+        telemetry = this.getTelemetry();
+      } catch {
+        telemetry = DEFAULT_REACTIONARY_TELEMETRY;
+      }
 
-      return traceSpan(scope, async () => {
-        meter.requestInProgress.add(1, attributes);
+      const run = async () => {
+        if (telemetry.metrics) {
+          meter.requestInProgress.add(1, attributes);
+        }
         try {
-          const input = validateInput(args[0], configuration.inputSchema);
+          const input = validateInput(
+            args[0],
+            configuration.inputSchema,
+          );
 
           if (!input.success) {
             return input;
           }
 
-          const localeCacheKey = options.localeDependentCaching ? this.context.languageContext?.locale ?? 'all' : 'all';
-          const currencyCacheKey = options.currencyDependentCaching ? this.context.languageContext?.currencyCode ?? 'all' : 'all';
-          const cacheKey = this.generateCacheKeyForQuery(scope, input.value, localeCacheKey, currencyCacheKey);
+          const localeCacheKey = configuration.localeDependentCaching
+            ? this.context.languageContext?.locale ?? 'all'
+            : 'all';
+          const currencyCacheKey = configuration.currencyDependentCaching
+            ? this.context.languageContext?.currencyCode ?? 'all'
+            : 'all';
+          const cacheKey = this.generateCacheKeyForQuery(
+            scope,
+            input.value,
+            localeCacheKey,
+            currencyCacheKey,
+          );
           let fromCache = null;
 
-          if (options.cache) {
-            fromCache = await this.cache.get(
-              cacheKey,
-              options.outputSchema as any
-            );
+          if (configuration.cache) {
+            try {
+              fromCache = await this.cache.get(
+                cacheKey,
+                configuration.outputSchema as any
+              );
+            } catch (err) {
+              reportCacheFailure(
+                `Cache read failed for '${scope}' and has been treated as a miss`,
+                err,
+              );
+            }
           }
 
           let result;
@@ -117,11 +183,22 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
             if (r.success) {
               const dependencyIds = this.generateDependencyIdsForModel(r.value);
 
-              if (options.cache) {
-                this.cache.put(cacheKey, r.value, {
-                  ttlSeconds: configuration.cacheTimeToLiveInSeconds,
-                  dependencyIds: dependencyIds,
-                });
+              if (configuration.cache) {
+                // Not awaited, so a slow cache does not delay the response.
+                // A failed write only costs a future cache miss, so it must not
+                // surface as an unhandled rejection. The async wrapper also
+                // turns a synchronous throw from a custom cache into one.
+                const write = async () =>
+                  this.cache.put(cacheKey, r.value, {
+                    ttlSeconds: configuration.cacheTimeToLiveInSeconds,
+                    dependencyIds: dependencyIds,
+                  });
+                write().catch((err: unknown) =>
+                  reportCacheFailure(
+                    `Cache write failed for '${scope}' and has been dropped`,
+                    err,
+                  ),
+                );
               }
             }
           } else {
@@ -145,12 +222,15 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
           return validatedResult;
         } catch (err) {
           status = 'error';
-          trace
-            .getActiveSpan()
-            ?.setStatus({
-              code: SpanStatusCode.ERROR,
-              message: errorToString(err),
-            });
+          // Without tracing, the active span is not this call's own.
+          if (telemetry.tracing) {
+            trace
+              .getActiveSpan()
+              ?.setStatus({
+                code: SpanStatusCode.ERROR,
+                message: errorToString(err),
+              });
+          }
 
           // TODO: Decide if we want to redact the error message, since the client should never rely
           // on the internals. On the other hand, it is REALLY convenient to have it during development...
@@ -161,21 +241,92 @@ export function Reactionary(options: Partial<ReactionaryDecoratorOptions>) {
 
           return result;
         } finally {
-          const duration = performance.now() - startTime;
-          const finalAttributes = {
-            ...attributes,
-            'labels.status': status,
-            'labels.cache_status': cacheStatus,
-          };
-          meter.requestInProgress.add(-1, finalAttributes);
-          meter.requests.add(1, finalAttributes);
-          meter.requestDuration.record(duration, finalAttributes);
+          if (telemetry.metrics) {
+            const duration = performance.now() - startTime;
+            const finalAttributes = {
+              ...attributes,
+              'labels.status': status,
+              'labels.cache_status': cacheStatus,
+            };
+            meter.requestInProgress.add(-1, finalAttributes);
+            meter.requests.add(1, finalAttributes);
+            meter.requestDuration.record(duration, finalAttributes);
+          }
         }
-      });
+      };
+
+      return telemetry.tracing ? traceSpan(scope, run) : run();
+    };
+
+    (descriptor.value as ReactionaryEntrypointMethod)[
+      REACTIONARY_ENTRYPOINT_METADATA
+    ] = {
+      methodName: propertyKey.toString(),
+      inputSchema: configuration.inputSchema,
+      outputSchema: configuration.outputSchema,
+      title: configuration.title,
+      description: configuration.description,
+      cache: configuration.cache,
+      localeDependentCaching: configuration.localeDependentCaching,
+      currencyDependentCaching: configuration.currencyDependentCaching,
+      cacheTimeToLiveInSeconds: configuration.cacheTimeToLiveInSeconds,
     };
 
     return descriptor;
   };
+}
+
+/**
+ * The names of the operations on a capability — its async, `Result`-returning
+ * methods — which are the only members `@Reactionary` is meant for.
+ */
+export type ReactionaryOperationName<T> = {
+  [K in keyof T]-?: T[K] extends (...args: never[]) => Promise<Result<unknown>>
+    ? K
+    : never;
+}[keyof T] &
+  string;
+
+/**
+ * Applies `@Reactionary` to a method without decorator syntax, for consumers
+ * that don't enable `experimentalDecorators`.
+ *
+ * `@Reactionary` wraps the concrete method it is declared on, so a subclass
+ * overriding a decorated operation silently loses tracing, metrics, input /
+ * output validation, caching and the conversion of thrown errors into a
+ * `Generic` error result. Call this once after the subclass declaration to
+ * restore them on the override:
+ *
+ * ```ts
+ * class MyProductCapability extends MagentoProductCapability {
+ *   public override async getById(payload: ProductQueryById) { ... }
+ * }
+ * applyReactionary(MyProductCapability, 'getById', {
+ *   inputSchema: ProductQueryByIdSchema,
+ *   outputSchema: MyProductSchema,
+ * });
+ * ```
+ *
+ * It must be applied on the class that declares the override: if the method
+ * is only inherited by `capabilityClass`, an error is thrown.
+ */
+export function applyReactionary<T extends BaseCapability>(
+  capabilityClass: { prototype: T },
+  methodName: ReactionaryOperationName<T>,
+  options: Partial<ReactionaryDecoratorOptions>
+): void {
+  const target = capabilityClass.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(target, methodName);
+  if (!descriptor) {
+    throw new Error(
+      `applyReactionary: "${methodName}" is not declared on ${target.constructor.name} itself.`
+    );
+  }
+  Object.defineProperty(
+    target,
+    methodName,
+    Reactionary(options)(target, methodName, descriptor)
+  );
 }
 
 /**

@@ -32,18 +32,12 @@ const debug = createDebug('reactionary:magento');
 
 export const SESSION_KEY = 'MAGENTO_PROVIDER';
 
-/**
- * Magento enforces a password complexity policy (min. number of character
- * classes). Deterministically pad the password so it always satisfies the
- * policy; the same transform is applied on both register and login.
- */
-export function ensureMagentoPasswordPolicy(password: string): string {
-  let suffix = '';
-  if (!/[A-Z]/.test(password)) suffix += 'A';
-  if (!/[a-z]/.test(password)) suffix += 'a';
-  if (!/[0-9]/.test(password)) suffix += '1';
-  if (!/[^A-Za-z0-9]/.test(password)) suffix += '!';
-  return `${password}${suffix}`;
+/** A long random password for customers created through external login; nobody ever types it. */
+function randomMagentoPassword(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  // The suffix holds every character class Magento's password policy can ask for.
+  return `${btoa(String.fromCharCode(...bytes))}Aa1!`;
 }
 
 type MagentoSession = {
@@ -224,7 +218,7 @@ export class Magento {
       const token = await this.authRest.request<string>(
         'POST',
         '/V1/integration/customer/token',
-        { username: email, password: ensureMagentoPasswordPolicy(password) }
+        { username: email, password }
       );
 
       const normalized =
@@ -234,20 +228,56 @@ export class Magento {
       return normalized;
     },
 
+    /**
+     * Establishes a customer session for a verified external identity, the way Adobe's social login guide does:
+     * find the customer by email, create it if there is none, then issue a customer token with the admin key.
+     * Needs the Storefront Compatibility Package (4.7.6+) for POST /V1/customers/{id}/token.
+     */
+    loginWithExternalIdentity: async (identity: { email: string; firstName: string; lastName: string }) =>
+      (await this.auth.signInExternalIdentity(identity)).token,
+
+    /** Like loginWithExternalIdentity, and also reports whether this login created the customer. */
+    signInExternalIdentity: async (identity: { email: string; firstName: string; lastName: string }) => {
+      const params = new URLSearchParams();
+      params.set('searchCriteria[filterGroups][0][filters][0][field]', 'email');
+      params.set('searchCriteria[filterGroups][0][filters][0][value]', identity.email);
+      params.set('searchCriteria[filterGroups][0][filters][0][condition_type]', 'eq');
+      params.set('searchCriteria[pageSize]', '1');
+      const found = await this.adminRest.request<{ items?: Array<{ id: number }> }>(
+        'GET',
+        `/V1/customers/search?${params.toString()}`
+      );
+
+      let customerId = found.items?.[0]?.id;
+      const isNewCustomer = customerId === undefined;
+      if (customerId === undefined) {
+        const customer = await this.adminRest.request<{ id: number }>('POST', '/V1/customers', {
+          customer: { email: identity.email, firstname: identity.firstName, lastname: identity.lastName },
+          password: randomMagentoPassword(),
+        });
+        customerId = customer.id;
+      }
+
+      const token = await this.adminRest.request<string>('POST', `/V1/customers/${customerId}/token`);
+      const normalized = typeof token === 'string' ? token.replace(/^"|"$/g, '') : String(token);
+      await this.tokenStore.setItem('customerToken', normalized);
+      return { token: normalized, isNewCustomer };
+    },
+
     logout: async () => {
       await this.tokenStore.removeItem('customerToken');
     },
   };
 
+  // Catalog and inventory reads go through `adminRest`: these REST routes are
+  // admin-only (present in docs/api-admin.json, absent from api-customer.json
+  // and api-guest.json), so sending a shopper's customer token gets a 401.
   public store = {
     customer: {
       register: async (customer: any, password?: string) => {
         return this.authRest.request<any>('POST', '/V1/customers', {
           customer,
-          password:
-            password === undefined
-              ? undefined
-              : ensureMagentoPasswordPolicy(password),
+          password,
         });
       },
       me: async () => {
@@ -259,19 +289,19 @@ export class Magento {
     },
     product: {
       getBySKU: async (sku: string) => {
-        return this.rest.request<any>(
+        return this.adminRest.request<any>(
           'GET',
           `/V1/products/${encodeURIComponent(sku)}`
         );
       },
       search: async (params: URLSearchParams) => {
-        return this.rest.request<any>(
+        return this.adminRest.request<any>(
           'GET',
           `/V1/products?${params.toString()}`
         );
       },
       getLinks: async (sku: string, linkType: string) => {
-        return this.rest.request<MagentoProductLink[]>(
+        return this.adminRest.request<MagentoProductLink[]>(
           'GET',
           `/V1/products/${encodeURIComponent(sku)}/links/${encodeURIComponent(linkType)}`
         );
@@ -304,7 +334,7 @@ export class Magento {
     },
     category: {
       getById: async (categoryId: string) => {
-        return this.rest.request<any>('GET', `/V1/categories/${encodeURIComponent(categoryId)}`);
+        return this.adminRest.request<any>('GET', `/V1/categories/${encodeURIComponent(categoryId)}`);
       },
       getByExternalId: async (externalId: string) => {
 
@@ -313,19 +343,19 @@ export class Magento {
         params.set('searchCriteria[filterGroups][0][filters][0][value]', externalId);
         params.set('searchCriteria[filterGroups][0][filters][0][condition_type]', 'eq');
         params.set('searchCriteria[pageSize]', '1');
-        const response = await this.rest.request<any>('GET', `/V1/categories/list?${params.toString()}`);
+        const response = await this.adminRest.request<any>('GET', `/V1/categories/list?${params.toString()}`);
         return response.items?.[0] || null;
       },
       list: async (params: URLSearchParams) => {
-        return this.rest.request<any>('GET', `/V1/categories/list?${params.toString()}`);
+        return this.adminRest.request<any>('GET', `/V1/categories/list?${params.toString()}`);
       },
     },
     inventory: {
       getStockStatus: async (sku: string) => {
-        return this.rest.request<any>('GET', `/V1/stockStatuses/${encodeURIComponent(sku)}`);
+        return this.adminRest.request<any>('GET', `/V1/stockStatuses/${encodeURIComponent(sku)}`);
       },
       getSourceItems: async (params: URLSearchParams) => {
-        return this.rest.request<any>('GET', `/V1/inventory/source-items?${params.toString()}`);
+        return this.adminRest.request<any>('GET', `/V1/inventory/source-items?${params.toString()}`);
       },
       searchSources: async (params: URLSearchParams) => {
         return this.adminRest.request<MagentoSourceSearchResult>(
@@ -401,6 +431,16 @@ export class Magento {
       },
     },
     cart: {
+      /**
+       * Moves a guest cart's items into the signed-in customer's cart (Adobe's recommended step after login).
+       * Must run with the customer token already stored.
+       */
+      mergeGuestCart: async (guestCartId: string) => {
+        await this.gql.request<{ mergeCarts: { id: string } }>(
+          'mutation MergeGuestCart($source: String!) { mergeCarts(source_cart_id: $source) { id } }',
+          { source: guestCartId }
+        );
+      },
       create: async (customerToken?: string | null) => {
         if (customerToken) {
           const res = await this.rest.request<any>('POST', '/V1/carts/mine');
@@ -579,6 +619,31 @@ export class MagentoClient {
   async login(email: string, password: string) {
     const client = await this.getClient();
     return client.auth.login(email, password);
+  }
+
+  /**
+   * Signs in a verified external identity (see Magento.auth.loginWithExternalIdentity) and carries a guest cart over.
+   * The guest cart id is cleared either way: after login the cart endpoints use /carts/mine, and a stale id would
+   * make getSelf report a guest after the next logout.
+   */
+  async loginWithExternalIdentity(identity: { email: string; firstName: string; lastName: string }) {
+    return (await this.signInExternalIdentity(identity)).token;
+  }
+
+  /** Like loginWithExternalIdentity, and also reports whether this login created the customer. */
+  async signInExternalIdentity(identity: { email: string; firstName: string; lastName: string }) {
+    const client = await this.getClient();
+    const guestCartId = await this.getActiveCartId();
+    const { token, isNewCustomer } = await client.auth.signInExternalIdentity(identity);
+    if (guestCartId) {
+      try {
+        await client.store.cart.mergeGuestCart(guestCartId);
+      } catch (err) {
+        debug('Could not merge the guest cart after external login:', err);
+      }
+      await this.clearActiveCartId();
+    }
+    return { token, isNewCustomer };
   }
 
   async logout() {

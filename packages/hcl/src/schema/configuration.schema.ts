@@ -1,4 +1,6 @@
 import * as z from 'zod';
+import { ProductAssetTypeSchema } from '@reactionary/core';
+import { ExternalIdentityProviderSchema } from '@reactionary/oidc';
 
 /**
  * HCL Commerce uses "profiles" to control what data is returned by the Query
@@ -34,6 +36,26 @@ const HclProfilesSchema = z
     productSearch: 'HCL_V2_findProductsBySearchTermWithPrice',
     categoryBrowse: 'HCL_V2_findProductsByCategoryWithPriceRange',
   }));
+
+/**
+ * An OpenID Connect identity provider shoppers can sign in with. Reactionary runs the OpenID Connect flow and then
+ * hands the verified token to HCL Commerce (POST /loginidentity/oauth_validate), which must have the provider
+ * registered and a token validation command that accepts it. HCL's stock validation calls a provider verify-token
+ * URL that OpenID Connect providers such as Azure AD do not have, so those need a custom OAuthTokenValidationCmd
+ * that validates the ID token against the provider's JWKS.
+ */
+export const HclExternalIdentityProviderSchema = ExternalIdentityProviderSchema.extend({
+  authorizationProvider: z.string().optional().meta({
+    description:
+      'The provider name registered in HCL Commerce (the SNSName used in STORECONF, for example AD). Defaults to key.',
+  }),
+  tokenType: z.enum(['id_token', 'access_token']).optional().meta({
+    description:
+      'Which token is sent to oauth_validate as accessToken. Defaults to id_token, which is what OpenID Connect validators check.',
+  }),
+});
+
+export type HclExternalIdentityProvider = z.infer<typeof HclExternalIdentityProviderSchema>;
 
 export const HclConfigurationSchema = z.looseObject({
   apiUrl: z.string().meta({
@@ -86,11 +108,28 @@ export const HclConfigurationSchema = z.looseObject({
       spareparts: ['SPAREPART'],
       replacements: ['REPLACEMENT'],
     })),
+  productAssets: z
+    .looseObject({
+      usageTypeMap: z.record(z.string(), ProductAssetTypeSchema).optional().meta({
+        description:
+          'Maps HCL attachment usage identifiers (ATCHRLUS.IDENTIFIER) to product asset types, in addition to the defaults created by setup/product-asset-usages.changelog.xml. Attachments with an unmapped usage are ignored.',
+      }),
+      assetBaseUrl: z.string().optional().meta({
+        description:
+          'Base url that relative attachment asset paths are resolved against. Defaults to apiUrl.',
+      }),
+    })
+    .optional()
+    .meta({ description: 'Optional product asset (manuals, certificates, videos, 3D models) configuration.' }),
   /**
    * Names of HCL marketing spots used for product recommendation algorithms.
    * Each algorithm calls the corresponding named espot via the WCS Transaction Service.
    * These espots must be configured in HCL Commerce to return catalog entry data.
    */
+  externalIdentityProviders: z.array(HclExternalIdentityProviderSchema).optional().meta({
+    description:
+      'OpenID Connect identity providers shoppers can sign in with. HCL Commerce cannot list its own providers, so they are configured here.',
+  }),
   espotNames: z
     .looseObject({
       frequentlyBoughtTogether: z

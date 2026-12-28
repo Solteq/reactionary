@@ -23,11 +23,15 @@ import {
   PaymentMethodSchema,
   PriceSchema,
   ProductAssociationSchema,
+  ProductAssetSchema,
   ProductSchema,
   ProductSearchResultSchema,
   ProfileSchema,
   PersonalizationProfileSchema,
   ShippingMethodSchema,
+  StoreSchema,
+  ConceptSchema,
+  VocabularySchema,
 } from '@reactionary/core';
 import { MedusaCartCapability } from '../capabilities/cart.capability.js';
 import { MedusaCategoryCapability } from '../capabilities/category.capability.js';
@@ -45,8 +49,11 @@ import { MedusaProductSearchCapability } from '../capabilities/product-search.ca
 import { MedusaProductRecommendationsCapability } from '../capabilities/product-recommendations.capability.js';
 import { MedusaProductCapability } from '../capabilities/product.capability.js';
 import { MedusaProductAssociationsCapability } from '../capabilities/product-associations.capability.js';
+import { MedusaProductAssetsCapability } from '../capabilities/product-assets.capability.js';
 import { MedusaProfileCapability } from '../capabilities/profile.capability.js';
 import { MedusaPersonalizationProfileCapability } from '../capabilities/personalization-profile.capability.js';
+import { MedusaStoreCapability } from '../capabilities/store.capability.js';
+import { MedusaTaxonomyCapability } from '../capabilities/taxonomy.capability.js';
 import {
   MedusaCapabilitiesSchema,
   type MedusaCapabilities,
@@ -69,10 +76,13 @@ import {
   MedusaOrderSearchFactory,
   MedusaPriceFactory,
   MedusaProductAssociationsFactory,
+  MedusaProductAssetsFactory,
   MedusaProductFactory,
   MedusaProductSearchFactory,
   MedusaProfileFactory,
   MedusaPersonalizationProfileFactory,
+  MedusaStoreFactory,
+  MedusaTaxonomyFactory,
 } from '../factories/index.js';
 import {
   type MedusaClientFromCapabilities,
@@ -414,6 +424,60 @@ export function withMedusaCapabilities<T extends MedusaCapabilities>(
           factory: new MedusaProductAssociationsFactory(ProductAssociationSchema),
           capability: (args) =>
             new MedusaProductAssociationsCapability(
+              args.config,
+              args.cache,
+              args.context,
+              args.medusaApi,
+              args.factory,
+            ),
+        },
+        buildCapabilityArgs,
+      );
+    }
+
+    if (caps.productAssets?.enabled) {
+      client.productAssets = resolveCapabilityWithFactory(
+        capabilities.productAssets,
+        {
+          factory: new MedusaProductAssetsFactory(ProductAssetSchema),
+          capability: (args) =>
+            new MedusaProductAssetsCapability(
+              args.config,
+              args.cache,
+              args.context,
+              args.medusaApi,
+              args.factory,
+            ),
+        },
+        buildCapabilityArgs,
+      );
+    }
+
+    if (caps.store?.enabled) {
+      client.store = resolveCapabilityWithFactory(
+        capabilities.store,
+        {
+          factory: new MedusaStoreFactory(StoreSchema),
+          capability: (args) =>
+            new MedusaStoreCapability(
+              args.config,
+              args.cache,
+              args.context,
+              args.medusaApi,
+              args.factory,
+            ),
+        },
+        buildCapabilityArgs,
+      );
+    }
+
+    if (caps.taxonomy?.enabled) {
+      client.taxonomy = resolveCapabilityWithFactory(
+        capabilities.taxonomy,
+        {
+          factory: new MedusaTaxonomyFactory(ConceptSchema, VocabularySchema),
+          capability: (args) =>
+            new MedusaTaxonomyCapability(
               args.config,
               args.cache,
               args.context,
