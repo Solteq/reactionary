@@ -1,10 +1,11 @@
-import type { MagentoClient } from '../core/client.js';
+import type { Magento, MagentoClient } from '../core/client.js';
 import type {
-  MagentoCategoryKeyField,
+  MagentoConfiguration,
   MagentoProductKeyField,
 } from '../schema/configuration.schema.js';
 import type {
   MagentoCategory,
+  MagentoCategorySearchResult,
   MagentoProduct,
 } from '../schema/magento.types.js';
 
@@ -29,15 +30,43 @@ export function searchOneBy(field: string, value: string): URLSearchParams {
   return params;
 }
 
-export function searchOneByKey(
-  keyField: MagentoProductKeyField | MagentoCategoryKeyField,
-  key: string,
-): URLSearchParams | null {
+function searchOneByEntityId(key: string, enabledField: 'status' | 'is_active'): URLSearchParams | null {
   // MySQL compares entity_id with the leading digits of a string, so '56-abc' would find 56.
-  if (keyField === 'entity_id' && !/^[1-9]\d*$/.test(key)) {
+  if (!/^[1-9]\d*$/.test(key)) {
     return null;
   }
-  return searchOneBy(keyField, key);
+  const params = searchOneBy('entity_id', key);
+  params.set('searchCriteria[filterGroups][1][filters][0][field]', enabledField);
+  params.set('searchCriteria[filterGroups][1][filters][0][value]', '1');
+  params.set('searchCriteria[filterGroups][1][filters][0][condition_type]', 'eq');
+  return params;
+}
+
+/** By `entity_id` only enabled products resolve. That includes variants, which are not visible individually. */
+export function searchProductByKey(
+  key: string,
+  keyField: MagentoProductKeyField = 'external_id',
+): URLSearchParams | null {
+  return keyField === 'entity_id' ? searchOneByEntityId(key, 'status') : searchOneBy(keyField, key);
+}
+
+/** By `entity_id` only active categories below the configured root resolve. */
+export async function fetchCategoryByKey(
+  client: Magento,
+  key: string,
+  config: MagentoConfiguration,
+): Promise<MagentoCategory | null> {
+  const byEntityId = config.categoryKeyField === 'entity_id';
+  const params = byEntityId ? searchOneByEntityId(key, 'is_active') : searchOneBy('external_id', key);
+  if (!params) {
+    return null;
+  }
+  const response: MagentoCategorySearchResult = await client.store.category.list(params);
+  const category = response.items?.[0] ?? null;
+  if (byEntityId && !category?.path?.split('/').includes(config.rootCategoryId)) {
+    return null;
+  }
+  return category;
 }
 
 /** The Magento catalogue endpoints key off SKU, so a product key is resolved to one. */
@@ -50,7 +79,7 @@ export async function resolveProductSku(
     return key;
   }
   if (keyField === 'entity_id') {
-    const params = searchOneByKey(keyField, key);
+    const params = searchProductByKey(key, keyField);
     const found = params ? await magentoApi.searchProducts(params) : undefined;
     return found?.items?.[0]?.sku ?? null;
   }
@@ -121,20 +150,22 @@ export async function fetchProductsInCategory(
 export async function findCategoryByName(
   magentoApi: MagentoClient,
   collectionName: string,
-  keyField: MagentoCategoryKeyField = 'external_id',
+  config: MagentoConfiguration,
 ): Promise<MagentoCategory | null> {
   const client = await magentoApi.getClient();
 
-  const searches = [
-    searchOneByKey(keyField, collectionName),
-    searchOneBy('url_key', collectionName),
-    searchOneBy('name', collectionName),
-  ].filter((params) => params !== null);
+  const findBy = async (field: string): Promise<MagentoCategory | undefined> =>
+    (await client.store.category.list(searchOneBy(field, collectionName))).items?.[0];
 
-  for (const params of searches) {
+  const searches = [
+    () => fetchCategoryByKey(client, collectionName, config),
+    () => findBy('url_key'),
+    () => findBy('name'),
+  ];
+
+  for (const search of searches) {
     try {
-      const response = await client.store.category.list(params);
-      const category = response.items?.[0];
+      const category = await search();
       if (category) {
         return category;
       }

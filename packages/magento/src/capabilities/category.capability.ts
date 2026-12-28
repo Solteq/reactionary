@@ -32,7 +32,7 @@ import type { Magento, MagentoClient } from '../core/client.js';
 import type { MagentoCategoryFactory } from '../factories/category/category.factory.js';
 import createDebug from 'debug';
 import type { MagentoCategory, MagentoCategorySearchResult, MagentoCustomAttribute } from '../schema/magento.types.js';
-import { searchOneByKey } from '../utils/magento-product-lookup.js';
+import { fetchCategoryByKey } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:category');
 
@@ -59,12 +59,7 @@ export class MagentoCategoryCapability<
 
   /** Looks a category up by its key. */
   protected async findCategoryByKey(client: Magento, key: string): Promise<MagentoCategory | null> {
-    const search = searchOneByKey(this.config.categoryKeyField ?? 'external_id', key);
-    if (!search) {
-      return null;
-    }
-    const response: MagentoCategorySearchResult = await client.store.category.list(search);
-    return response.items?.[0] ?? null;
+    return fetchCategoryByKey(client, key, this.config);
   }
 
   @Reactionary({
@@ -260,20 +255,25 @@ export class MagentoCategoryCapability<
     );
   }
 
+  protected categoryCacheKey(mapping: 'category_key_to_id' | 'category_id_to_key', value: string): string {
+    const keyField = this.config.categoryKeyField ?? 'external_id';
+    return keyField === 'external_id' ? `${mapping}:${value}` : `${mapping}:${keyField}:${value}`;
+  }
+
   protected async cacheCategoryKeyToIdMapping(key: string, id: string) {
-    await this.cache.put(`category_key_to_id:${key}`, id, {
+    await this.cache.put(this.categoryCacheKey('category_key_to_id', key), id, {
       ttlSeconds: 60 * 60, // cache for 1 hour
       dependencyIds: [`category_key:${key}`],
     });
 
-    await this.cache.put(`category_id_to_key:${id}`, key, {
+    await this.cache.put(this.categoryCacheKey('category_id_to_key', id), key, {
       ttlSeconds: 60 * 60, // cache for 1 hour
       dependencyIds: [`category_id:${id}`],
     });
   }
 
   protected async translateCategoryKeyToMagentoId(client: Magento, key: string): Promise<string | null> {
-    const cachedValue = await this.cache.get(`category_key_to_id:${key}`, z.string());
+    const cachedValue = await this.cache.get(this.categoryCacheKey('category_key_to_id', key), z.string());
     if (cachedValue) {
       return cachedValue;
     }
@@ -294,7 +294,7 @@ export class MagentoCategoryCapability<
       return magentoId;
     }
 
-    const categoryCacheKey = await this.cache.get(`category_id_to_key:${magentoId}`, z.string());
+    const categoryCacheKey = await this.cache.get(this.categoryCacheKey('category_id_to_key', magentoId), z.string());
     if (categoryCacheKey) {
       return categoryCacheKey;
     }

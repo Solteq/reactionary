@@ -24,6 +24,7 @@ import type {
   MagentoProductLinkType,
 } from '../schema/magento.types.js';
 import {
+  fetchCategoryByKey,
   fetchProductsBySkus,
   fetchProductsInCategory,
   findCategoryByName,
@@ -123,7 +124,7 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     const category = await findCategoryByName(
       this.magentoApi,
       query.collectionName,
-      this.config.categoryKeyField,
+      this.config,
     );
 
     if (!category) {
@@ -184,11 +185,12 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     );
   }
 
-  protected async resolveCategoryId(key: string): Promise<string> {
+  protected async resolveCategoryId(key: string): Promise<string | null> {
     if (this.config.categoryKeyField === 'entity_id') {
-      return key;
+      const found = await fetchCategoryByKey(await this.magentoApi.getClient(), key, this.config);
+      return found ? String(found.id) : null;
     }
-    const category = await findCategoryByName(this.magentoApi, key);
+    const category = await findCategoryByName(this.magentoApi, key, this.config);
     return category ? String(category.id) : key;
   }
 
@@ -196,6 +198,9 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     query: ProductRecommendationAlgorithmTrendingInCategoryQuery,
   ): Promise<ProductRecommendation[]> {
     const categoryId = await this.resolveCategoryId(query.sourceCategory.key);
+    if (!categoryId) {
+      return [];
+    }
 
     try {
       const products = await fetchProductsInCategory(

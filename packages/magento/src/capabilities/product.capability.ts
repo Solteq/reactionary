@@ -25,7 +25,7 @@ import type { MagentoClient } from '../core/client.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoProductFactory } from '../factories/product/product.factory.js';
 import type { MagentoProduct, MagentoProductSearchResult } from '../schema/magento.types.js';
-import { searchOneBy, searchOneByKey } from '../utils/magento-product-lookup.js';
+import { searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:product');
 
@@ -95,7 +95,7 @@ export class MagentoProductCapability<
 
   /** Looks a product up by its key. */
   protected async findProductByKey(key: string): Promise<MagentoProduct | undefined> {
-    const search = searchOneByKey(this.config.productKeyField ?? 'external_id', key);
+    const search = searchProductByKey(key, this.config.productKeyField);
     if (!search) {
       return undefined;
     }

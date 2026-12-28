@@ -2,6 +2,7 @@ import type { ProductSearchQueryByTerm } from '@reactionary/core';
 import { MemoryCache, ProductSchema, createInitialRequestContext } from '@reactionary/core';
 import type { MockInstance } from 'vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as z from 'zod';
 import { MagentoProductCapability } from '../capabilities/product.capability.js';
 import { MagentoClient } from '../core/client.js';
 import { withMagentoCapabilities } from '../core/initialize.js';
@@ -29,6 +30,8 @@ const attributes = (values: Record<string, string>) =>
 const products: FakeProduct[] = [
   { id: 1, sku: 'SKU-A', name: 'A', custom_attributes: attributes({ external_id: 'PIM-1', url_key: 'a' }) },
   { id: 2, sku: 'SKU-B', name: 'B', custom_attributes: attributes({ url_key: 'b' }) },
+  { id: 4, sku: 'SKU-OFF', name: 'Off', status: 2, custom_attributes: attributes({ external_id: 'PIM-4', url_key: 'off' }) },
+  { id: 5, sku: 'SKU-A-RED', name: 'A red', visibility: 1, custom_attributes: attributes({ url_key: 'a-red' }) },
   { id: 3, sku: 'SKU-C', name: 'C', extension_attributes: { external_id: 'PIM-3' }, custom_attributes: attributes({ url_key: 'c' }) },
 ];
 
@@ -36,6 +39,9 @@ const categories: FakeCategory[] = [
   { id: 10, parent_id: 2, path: '1/2/10', name: 'Ten', custom_attributes: attributes({ external_id: '500', url_key: 'ten' }) },
   { id: 11, parent_id: 10, path: '1/2/10/11', name: 'Eleven', custom_attributes: attributes({ url_key: 'eleven' }) },
   { id: 12, parent_id: 11, path: '1/2/10/11/12', name: 'Twelve', custom_attributes: attributes({ external_id: '512', url_key: 'twelve' }) },
+  { id: 13, parent_id: 2, path: '1/2/13', name: 'Closed', is_active: false, custom_attributes: attributes({ external_id: '513', url_key: 'closed' }) },
+  { id: 3, parent_id: 1, path: '1/3', name: 'Other root', custom_attributes: [] },
+  { id: 90, parent_id: 3, path: '1/3/90', name: 'Other shop', custom_attributes: attributes({ external_id: '590', url_key: 'other' }) },
 ];
 
 const links = [
@@ -60,8 +66,11 @@ function matches(entity: FakeProduct | FakeCategory, field: string, value: strin
     case 'name':
       return entity.name === value;
     case 'is_active':
+      return 'path' in entity && (entity.is_active ?? true) === (value === '1');
     case 'status':
+      return 'sku' in entity && (entity.status ?? 1) === mysqlNumber(value);
     case 'visibility':
+      return 'sku' in entity && (entity.visibility ?? 4) === mysqlNumber(value);
     case 'category_id':
       return true;
     case 'external_id':
@@ -126,7 +135,7 @@ describe('the key field of products and categories', () => {
     fetchSpy.mockRestore();
   });
 
-  function shop(config: Partial<MagentoConfiguration> = {}) {
+  function shop(config: Partial<MagentoConfiguration> = {}, cache = new MemoryCache()) {
     return withMagentoCapabilities(
       { ...baseConfig, ...config },
       {
@@ -137,7 +146,7 @@ describe('the key field of products and categories', () => {
         productRecommendations: { enabled: true },
         productReviews: { enabled: true },
       },
-    )(new MemoryCache(), createInitialRequestContext());
+    )(cache, createInitialRequestContext());
   }
 
   type Shop = ReturnType<typeof shop>;
@@ -146,6 +155,12 @@ describe('the key field of products and categories', () => {
     `searchCriteria[filterGroups][0][filters][0][field]=${field}` +
     `&searchCriteria[filterGroups][0][filters][0][value]=${value}` +
     '&searchCriteria[filterGroups][0][filters][0][condition_type]=eq&searchCriteria[pageSize]=1';
+
+  const eqAnd = (field: string, value: string, scope: string) =>
+    eq(field, value) +
+    `&searchCriteria[filterGroups][1][filters][0][field]=${scope}` +
+    '&searchCriteria[filterGroups][1][filters][0][value]=1' +
+    '&searchCriteria[filterGroups][1][filters][0][condition_type]=eq';
 
   const everything: ProductSearchQueryByTerm = {
     search: { term: '', facets: [], filters: [], paginationOptions: { pageNumber: 1, pageSize: 20 } },
@@ -227,6 +242,13 @@ describe('the key field of products and categories', () => {
       ]);
     });
 
+    it('finds a disabled product, an inactive category and one of another tree', async () => {
+      const client = shop();
+      expect(unwrap(await client.product.getById({ identifier: { key: 'PIM-4' } })).mainVariant.identifier.sku).toBe('SKU-OFF');
+      expect(unwrap(await client.category.getById({ id: { key: '513' } })).identifier.key).toBe('513');
+      expect(unwrap(await client.category.getById({ id: { key: '590' } })).identifier.key).toBe('590');
+    });
+
     it('looks a category up by external_id only and emits external_id, else the id', async () => {
       const client = shop();
       expect(keyAndParent(unwrap(await client.category.getById({ id: { key: '500' } })))).toEqual(['500', undefined]);
@@ -298,7 +320,8 @@ describe('the key field of products and categories', () => {
       for (const key of await searchKeys(client)) {
         requests.length = 0;
         expect(unwrap(await client.product.getById({ identifier: { key } })).identifier.key).toBe(key);
-        expect(requests).toEqual([`/products?${eq(field, key)}&searchCriteria[currentPage]=1`]);
+        const lookup = field === 'entity_id' ? eqAnd(field, key, 'status') : eq(field, key);
+        expect(requests).toEqual([`/products?${lookup}&searchCriteria[currentPage]=1`]);
       }
     });
 
@@ -321,6 +344,50 @@ describe('the key field of products and categories', () => {
     expect((await client.category.getById({ id: { key: '10-b' } })).success).toBe(false);
     expect(await accessoryKeys(client, '1-b')).toEqual([]);
     expect(requests).toEqual([]);
+  });
+
+  it('resolves only enabled products by entity_id, the variants included', async () => {
+    const client = shop({ productKeyField: 'entity_id' });
+    const skuOf = async (key: string) =>
+      unwrap(await client.product.getById({ identifier: { key } })).mainVariant.identifier.sku;
+    expect(await skuOf('4')).toBe('');
+    expect(await skuOf('5')).toBe('SKU-A-RED');
+    await accessoryKeys(client, '4');
+    expect(requests.join()).not.toContain('SKU-OFF');
+  });
+
+  it('resolves only active categories of the shop tree by entity_id', async () => {
+    const client = shop({ categoryKeyField: 'entity_id' });
+    for (const key of ['13', '90']) {
+      const id = { key };
+      expect(await client.category.getById({ id })).toMatchObject({ error: { type: 'NotFound' } });
+      expect(await client.category.getBreadcrumbPathToCategory({ id })).toMatchObject({ error: { type: 'NotFound' } });
+      expect((await client.category.findChildCategories({ parentId: id, paginationOptions })).success).toBe(false);
+      requests.length = 0;
+      const recommendations = await client.productRecommendations.getRecommendations({
+        algorithm: 'trendingInCategory',
+        sourceCategory: id,
+        numberOfRecommendations: 5,
+      });
+      expect(unwrap(recommendations)).toEqual([]);
+      const collection = { collectionName: key, numberOfRecommendations: 5 };
+      expect(unwrap(await client.productRecommendations.getCollection(collection))).toEqual([]);
+      expect(requests.join()).not.toContain('category_id');
+    }
+  });
+
+  it('does not share cached category keys between settings', async () => {
+    const cache = new MemoryCache();
+    const childrenOf = async (client: Shop, key: string) =>
+      unwrap(await client.category.findChildCategories({ parentId: { key }, paginationOptions })).items.map(
+        (child) => child.identifier.key,
+      );
+    expect(await childrenOf(shop({}, cache), '500')).toEqual(['11']);
+    expect(await cache.get('category_key_to_id:500', z.string())).toBe('10');
+    expect(await cache.get('category_id_to_key:10', z.string())).toBe('500');
+    expect(await childrenOf(shop({ categoryKeyField: 'entity_id' }, cache), '10')).toEqual(['11']);
+    expect(await cache.get('category_id_to_key:10', z.string())).toBe('500');
+    expect((await shop({}, cache).category.findChildCategories({ parentId: { key: '10' }, paginationOptions })).success).toBe(false);
   });
 
   it('gives a failed SKU lookup back as an error and does not cache it', async () => {
@@ -352,7 +419,7 @@ describe('the key field of products and categories', () => {
 
     it('finds each emitted key and its children again, without reading the parents', async () => {
       expect(keyAndParent(unwrap(await client.category.getById({ id: { key: '12' } })))).toEqual(['12', '11']);
-      expect(requests).toEqual([`/categories/list?${eq('entity_id', '12')}`]);
+      expect(requests).toEqual([`/categories/list?${eqAnd('entity_id', '12', 'is_active')}`]);
       const children = unwrap(await client.category.findChildCategories({ parentId: { key: '11' }, paginationOptions }));
       expect(children.items.map(keyAndParent)).toEqual([['12', '11']]);
       expect((await client.category.findChildCategories({ parentId: { key: '99' }, paginationOptions })).success).toBe(false);
