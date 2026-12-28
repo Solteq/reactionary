@@ -8,15 +8,17 @@ import type {
   StoreSchema,
 } from '@reactionary/core';
 import type * as z from 'zod';
-import type { MagentoSource } from '../../schema/magento.types.js';
+import type { MagentoStoreSource } from '../../schema/magento.schema.js';
 
-export type { MagentoSource } from '../../schema/magento.types.js';
+export type { MagentoSource, MagentoSourceList } from '../../schema/magento.types.js';
 
 /**
  * Maps a Magento MSI inventory source onto the core Store model. Storefronts
  * that need address, opening hours or custom `extension_attributes` subclass
  * this with a `StoreSchema.safeExtend(...)` schema, override `parseStore`, and
- * spread `parseSource(data)` into their extended result.
+ * spread `parseSource(data)` into their extended result. The source holds the
+ * fields of `MagentoStoreSourceSchema`; for others, such as `phone`, override
+ * `sourceSchema` in the capability.
  */
 export class MagentoStoreFactory<
   TStoreSchema extends AnyStoreSchema = typeof StoreSchema,
@@ -28,7 +30,7 @@ export class MagentoStoreFactory<
     this.storeSchema = storeSchema;
   }
 
-  protected parseSource(data: MagentoSource): Store {
+  protected parseSource(data: MagentoStoreSource): Store {
     const identifier = {
       key: data.source_code,
     } satisfies StoreIdentifier;
@@ -46,7 +48,7 @@ export class MagentoStoreFactory<
 
   public parseStore(
     _context: RequestContext,
-    data: MagentoSource,
+    data: MagentoStoreSource,
   ): z.output<TStoreSchema> {
     return this.storeSchema.parse(this.parseSource(data));
   }
