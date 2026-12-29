@@ -333,7 +333,7 @@ export class CommercetoolsProductSearchCapability<
     outputSchema: ProductSearchResultSchema,
     cache: true,
     cacheTimeToLiveInSeconds: 300,
-    currencyDependentCaching: false,
+    currencyDependentCaching: true,
     localeDependentCaching: true
   })
   public override async queryByTerm(

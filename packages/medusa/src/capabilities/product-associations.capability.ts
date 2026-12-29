@@ -97,7 +97,7 @@ export class MedusaProductAssociationsCapability<
     cache: true,
     cacheTimeToLiveInSeconds: 300,
     currencyDependentCaching: false,
-    localeDependentCaching: false
+    localeDependentCaching: true
   })
   public override async getAccessories(
     query: ProductAssociationsGetAccessoriesQuery
@@ -120,7 +120,7 @@ export class MedusaProductAssociationsCapability<
     cache: true,
     cacheTimeToLiveInSeconds: 300,
     currencyDependentCaching: false,
-    localeDependentCaching: false
+    localeDependentCaching: true
   })
   public override async getSpareparts(
     query: ProductAssociationsGetSparepartsQuery
@@ -143,7 +143,7 @@ export class MedusaProductAssociationsCapability<
     cache: true,
     cacheTimeToLiveInSeconds: 300,
     currencyDependentCaching: false,
-    localeDependentCaching: false
+    localeDependentCaching: true
   })
   public override async getReplacements(
     query: ProductAssociationsGetReplacementsQuery

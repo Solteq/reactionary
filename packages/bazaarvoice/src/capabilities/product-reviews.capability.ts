@@ -54,7 +54,7 @@ export class BazaarvoiceProductReviewsCapability<
     cache: true,
     cacheTimeToLiveInSeconds: 300,
     currencyDependentCaching: false,
-    localeDependentCaching: false,
+    localeDependentCaching: true,
   })
   public override async getRatingSummary(
     query: ProductReviewsGetRatingSummaryQuery,
@@ -82,7 +82,7 @@ export class BazaarvoiceProductReviewsCapability<
     cache: true,
     cacheTimeToLiveInSeconds: 60,
     currencyDependentCaching: false,
-    localeDependentCaching: false,
+    localeDependentCaching: true,
   })
   public override async findReviews(
     query: ProductReviewsListQuery,
