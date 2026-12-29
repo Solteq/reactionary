@@ -45,6 +45,11 @@ export class PartitionedCache implements Cache {
   protected canRead = true;
   protected canWrite = true;
 
+  /**
+   * Observes the first partition. The protected methods are therefore called
+   * from the constructor, so an override cannot rely on fields its own subclass
+   * initialises.
+   */
   constructor(
     protected readonly cache: Cache,
     protected readonly context: RequestContext,

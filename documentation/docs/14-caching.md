@@ -27,12 +27,12 @@ A cache key holds the query and, for queries that depend on them, the locale and
 const client = new ClientBuilder(requestContext)
   .withCapability(/* ... */)
   .withCache(cache, {
-    partition: ({ storeIdentifier }) => (hasCustomerLogin ? null : storeIdentifier.key),
+    partition: ({ storeIdentifier }) => (hasCustomerLogin() ? null : storeIdentifier.key),
   })
   .build();
 ```
 
-`hasCustomerLogin` stands for something your application keeps itself, across requests, see [Customers who sign in](#customers-who-sign-in).
+`hasCustomerLogin()` stands for a function of your application that looks up, at every call, what the application itself keeps across requests, see [Customers who sign in](#customers-who-sign-in).
 
 `partition` is asked when the client is built and at every read and write, until it returns `null`, with the request context of the client. It must answer at once, so it cannot be an async function.
 
@@ -55,6 +55,8 @@ Build a client per request. When the partition of a client changes, it reads fro
 #### Customers who sign in
 
 Return `null` from the start of a sign-in until a sign-out has removed the customer's token from the session, also when the sign-in failed. Keep that in your application: set it before you call `login`, `register` or an external sign-in, store it with the session, and reset it only after a successful sign-out or when you start a new session.
+
+Sessions from before your application kept this have no such mark. Return `null` for them, or start them anew.
 
 `identity.type` alone is not enough to decide this. The identity and the token are not always updated together, see [#422](https://github.com/Solteq/reactionary/issues/422) for commercetools and Medusa.
 
