@@ -99,7 +99,7 @@ Every key costs one KV operation to delete, and a Worker invocation can only mak
 
 ## What a cached read depends on
 
-A cached read has one entry per query, and one per locale or currency when its decorator says so (`localeDependentCaching`, `currencyDependentCaching`). A read that is not listed here is not cached.
+A read cached by `@Reactionary` has one entry per query, and one per locale or currency when its decorator says so (`localeDependentCaching`, `currencyDependentCaching`). The table lists these reads.
 
 | Provider | Read | Locale | Currency |
 | --- | --- | --- | --- |
@@ -131,4 +131,14 @@ A cached read has one entry per query, and one per locale or currency when its d
 | medusa | `productSearch.queryByTerm` | yes | no |
 | medusa | `taxonomy.getVocabulary`, `getConcepts` | yes | no |
 
-The store of the request context and the configuration of the provider are not part of an entry's key. Stores that share a Redis or KV instance therefore each need their own `keyPrefix`. For Magento the language comes from the store view in `storeCode`, so there each store view needs its own.
+Some capabilities also cache a lookup themselves, under a key they build. None of these entries depends on the locale or the currency:
+
+| Provider | Lookup | Used by |
+| --- | --- | --- |
+| commercetools | product type by id | `product` reads |
+| magento | category key to id, and id to key | `category` reads |
+| magento | inventory sources of the store view | `store.queryByProximity`, `list`, `getById` |
+| medusa | product type by id, without its translated value | `product` reads |
+| medusa | plugins of the backend | `cart` |
+
+The store of the request context and the configuration of the provider are not part of the key of a read in the first table, nor of the category and product type lookups. Stores that share a Redis or KV instance therefore each need their own `keyPrefix`. For Magento the language comes from the store view in `storeCode`, so there each store view needs its own.
