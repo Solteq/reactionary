@@ -7,6 +7,59 @@ Queries decorated for caching store their result through the `Cache` you give th
 - `RedisCache` stores entries in Redis. It reads the connection URL from `REDIS_URL` unless you pass one.
 - `CloudflareKvCache` stores entries in Cloudflare Workers KV.
 
+## Sharing one cache
+
+### Several storefronts: a prefix each
+
+Give every storefront that shares a Redis database or a KV namespace its own `keyPrefix`. `RedisCache` and `CloudflareKvCache` both use `reactionary:` unless you set it, so two storefronts that leave it out read each other's entries.
+
+```ts
+new RedisCache(process.env.REDIS_URL, { keyPrefix: 'shop-a:' });
+```
+
+`invalidate()` and `clear()` stay within the prefix. Do not use a prefix that starts with another's, because `clear()` of the shorter one also removes the keys of the longer one.
+
+### One storefront, several answers: a partition
+
+A cache key holds the query and, for queries that depend on them, the locale and the currency. If one application serves several stores, tenants or backend configurations from one cache, or sends a customer's login with its queries, the same query can have different answers. Tell the client what else its entries depend on:
+
+```ts
+const client = new ClientBuilder(requestContext)
+  .withCapability(/* ... */)
+  .withCache(cache, {
+    partition: ({ storeIdentifier }) => (hasCustomerLogin() ? null : storeIdentifier.key),
+  })
+  .build();
+```
+
+`hasCustomerLogin()` stands for a function of your application that looks up, at every call, what the application itself keeps across requests, see [Customers who sign in](#customers-who-sign-in).
+
+`partition` is asked when the client is built and at every read and write, until it returns `null`, with the request context of the client. It must answer at once, so it cannot be an async function.
+
+| It returns | The client |
+|---|---|
+| a string | shares entries only with clients that return the same string |
+| `undefined`, or there is no `partition` | uses the keys as they are |
+| `null` | neither reads nor writes the cache from then on, even if a later call returns something else |
+
+- The partition is part of every key the client uses, also of the keys that capabilities build themselves, and of what you read and write through `client.cache`. The key becomes `partition:<URI-encoded partition>:<key>`. `meta.cache.key` of a result does not show it.
+- `invalidate()` and `clear()` reach every partition, from any client of that cache, also one whose partition is `null`.
+- Name everything the answers depend on, such as the store code of the backend next to the store. Entries that need not be apart cost extra misses.
+- The partition is readable in the cache. Use an id, not a token or personal data.
+- If the function throws, or returns anything else than the table says, the client does not use the cache from then on and logs a warning, at most once a minute. The queries are answered by the backend.
+- A second `withCache` replaces the cache and the partition.
+- `client.cache` then has the methods of the `Cache` interface only. Call other methods, such as `close()` of `RedisCache`, on the cache you passed in.
+
+Build a client per request. When the partition of a client changes, it reads from the new partition but writes nothing any more, because an answer that was fetched before the change can arrive after it.
+
+#### Customers who sign in
+
+Return `null` from the start of a sign-in until a sign-out has removed the customer's token from the session, also when the sign-in failed. Keep that in your application: set it before you call `login`, `register` or an external sign-in, store it with the session, and reset it only after a successful sign-out or when you start a new session.
+
+Sessions from before your application kept this have no such mark. Return `null` for them, or start them anew.
+
+`identity.type` alone is not enough to decide this. The identity and the token are not always updated together, see [#422](https://github.com/Solteq/reactionary/issues/422) for commercetools and Medusa.
+
 ## Cloudflare Workers KV
 
 Add a KV namespace binding to the Worker in `wrangler.toml`:

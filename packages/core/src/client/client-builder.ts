@@ -1,5 +1,6 @@
 import type { Cache } from '../cache/cache.interface.js';
 import { NoOpCache } from '../cache/noop-cache.js';
+import { PartitionedCache, type ClientCacheOptions } from '../cache/partitioned-cache.js';
 import type { Client } from './client.js';
 import { AnalyticsCapability } from '../capabilities/analytics.capability.js';
 import type { AnalyticsProvider } from '../capabilities/analytics.provider.js';
@@ -35,6 +36,7 @@ export type CapabilityCollisionStrategy = 'last-wins' | 'first-wins' | 'throw';
 export class ClientBuilder<TClient = Client> {
   private factories: Array<CapabilityFactory<ClientCapabilities>> = [];
   private cache: Cache | undefined;
+  private cacheOptions: ClientCacheOptions = {};
   private context: RequestContext;
   private collisionStrategy: CapabilityCollisionStrategy = 'last-wins';
   private analyticsOptions: AnalyticsDispatchOptions = {};
@@ -53,9 +55,15 @@ export class ClientBuilder<TClient = Client> {
     return newBuilder;
   }
 
-  withCache(cache: Cache): ClientBuilder<TClient> {
+  /**
+   * Sets the cache of the client. When clients that share the cache may not
+   * share all entries, e.g. those of another store, say so with `partition`.
+   * A later call replaces both the cache and the partition.
+   */
+  withCache(cache: Cache, options: ClientCacheOptions = {}): ClientBuilder<TClient> {
     const newBuilder = this.clone();
     newBuilder.cache = cache;
+    newBuilder.cacheOptions = options;
     return newBuilder;
   }
 
@@ -104,13 +112,16 @@ export class ClientBuilder<TClient = Client> {
     let client: ClientCapabilities = {};
 
     // Default to no-op cache if none is provided
-    const sharedCache = this.cache || new NoOpCache();
+    const cache = this.cache || new NoOpCache();
     const validatedContext = RequestContextSchema.safeParse(this.context);
 
     // Avoid returning the parsed result for context, to preserve object equality at the top level
     if (!validatedContext.success) {
       throw new Error('Invalid context: ' + validatedContext.error);
     }
+
+    const { partition } = this.cacheOptions;
+    const sharedCache = partition ? new PartitionedCache(cache, this.context, partition) : cache;
 
     setClientTelemetry(this.context, this.telemetry ?? {});
 
@@ -154,6 +165,7 @@ export class ClientBuilder<TClient = Client> {
     const newBuilder = new ClientBuilder<TNext>(this.context);
     newBuilder.factories = [...this.factories];
     newBuilder.cache = this.cache;
+    newBuilder.cacheOptions = this.cacheOptions;
     newBuilder.collisionStrategy = this.collisionStrategy;
     newBuilder.analyticsOptions = this.analyticsOptions;
     newBuilder.analyticsSubscribers = [...this.analyticsSubscribers];
