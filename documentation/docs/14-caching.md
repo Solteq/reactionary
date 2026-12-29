@@ -7,6 +7,14 @@ Queries decorated for caching store their result through the `Cache` you give th
 - `RedisCache` stores entries in Redis. It reads the connection URL from `REDIS_URL` unless you pass one.
 - `CloudflareKvCache` stores entries in Cloudflare Workers KV.
 
+## Cache keys
+
+`@Reactionary` stores a result under `<class>.<method>:<digest of the query>:<locale>:<currency>`, with `all` for a locale or currency the query is not cached by. The digest covers the content of the query. The order of object properties does not change it. The order of an array does, because a provider can answer in the order asked for, so sort arrays whose order means nothing to you before you query if you want such queries to share an entry. `null`, `undefined` and a missing property are three different queries.
+
+Private state of a class instance in a query is not part of the digest, so keep queries plain data.
+
+To invalidate the entries of a model, pass what `generateDependencyIdsForModel(model)` returns to `cache.invalidate`. These ids are made separately from the cache keys, and the order of arrays in an identifier does not change them.
+
 ## Cloudflare Workers KV
 
 Add a KV namespace binding to the Worker in `wrangler.toml`:
