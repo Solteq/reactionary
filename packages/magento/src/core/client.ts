@@ -40,6 +40,15 @@ function randomMagentoPassword(): string {
   return `${btoa(String.fromCharCode(...bytes))}Aa1!`;
 }
 
+/** URL parsers resolve "." and ".." even when percent-encoded. */
+function pathSegment(id: string | number | null | undefined): string {
+  const segment = String(id ?? '');
+  if (segment === '' || segment === '.' || segment === '..') {
+    throw new Error(`Not usable as a Magento REST path segment: "${segment}"`);
+  }
+  return encodeURIComponent(segment);
+}
+
 type MagentoSession = {
   customerToken?: string | null;
 };
@@ -258,7 +267,7 @@ export class Magento {
         customerId = customer.id;
       }
 
-      const token = await this.adminRest.request<string>('POST', `/V1/customers/${customerId}/token`);
+      const token = await this.adminRest.request<string>('POST', `/V1/customers/${pathSegment(customerId)}/token`);
       const normalized = typeof token === 'string' ? token.replace(/^"|"$/g, '') : String(token);
       await this.tokenStore.setItem('customerToken', normalized);
       return { token: normalized, isNewCustomer };
@@ -291,7 +300,7 @@ export class Magento {
       getBySKU: async (sku: string) => {
         return this.adminRest.request<any>(
           'GET',
-          `/V1/products/${encodeURIComponent(sku)}`
+          `/V1/products/${pathSegment(sku)}`
         );
       },
       search: async (params: URLSearchParams) => {
@@ -303,7 +312,7 @@ export class Magento {
       getLinks: async (sku: string, linkType: string) => {
         return this.adminRest.request<MagentoProductLink[]>(
           'GET',
-          `/V1/products/${encodeURIComponent(sku)}/links/${encodeURIComponent(linkType)}`
+          `/V1/products/${pathSegment(sku)}/links/${pathSegment(linkType)}`
         );
       },
     },
@@ -334,7 +343,7 @@ export class Magento {
     },
     category: {
       getById: async (categoryId: string) => {
-        return this.adminRest.request<any>('GET', `/V1/categories/${encodeURIComponent(categoryId)}`);
+        return this.adminRest.request<any>('GET', `/V1/categories/${pathSegment(categoryId)}`);
       },
       getByExternalId: async (externalId: string) => {
 
@@ -352,7 +361,7 @@ export class Magento {
     },
     inventory: {
       getStockStatus: async (sku: string) => {
-        return this.adminRest.request<any>('GET', `/V1/stockStatuses/${encodeURIComponent(sku)}`);
+        return this.adminRest.request<any>('GET', `/V1/stockStatuses/${pathSegment(sku)}`);
       },
       getSourceItems: async (params: URLSearchParams) => {
         return this.adminRest.request<any>('GET', `/V1/inventory/source-items?${params.toString()}`);
@@ -371,7 +380,7 @@ export class Magento {
       get: async (id: string) => {
         return this.adminRest.request<any>(
           'GET',
-          `/V1/orders/${encodeURIComponent(id)}`,
+          `/V1/orders/${pathSegment(id)}`,
           undefined,
           { allowNotFound: true }
         );
@@ -387,7 +396,7 @@ export class Magento {
         if (customerToken) {
           return this.rest.request<MagentoShippingMethod[]>('POST', '/V1/carts/mine/estimate-shipping-methods', body);
         }
-        return this.rest.request<MagentoShippingMethod[]>('POST', `/V1/guest-carts/${cartId}/estimate-shipping-methods`, body);
+        return this.rest.request<MagentoShippingMethod[]>('POST', `/V1/guest-carts/${pathSegment(cartId)}/estimate-shipping-methods`, body);
       },
       getPaymentMethods: async (
         cartId: string | null,
@@ -396,7 +405,7 @@ export class Magento {
         if (customerToken) {
           return this.rest.request<MagentoPaymentMethod[]>('GET', '/V1/carts/mine/payment-methods');
         }
-        return this.rest.request<MagentoPaymentMethod[]>('GET', `/V1/guest-carts/${cartId}/payment-methods`);
+        return this.rest.request<MagentoPaymentMethod[]>('GET', `/V1/guest-carts/${pathSegment(cartId)}/payment-methods`);
       },
       setShippingInformation: async (
         cartId: string | null,
@@ -406,7 +415,7 @@ export class Magento {
         if (customerToken) {
           return this.rest.request<MagentoShippingInformationResult>('POST', '/V1/carts/mine/shipping-information', payload);
         }
-        return this.rest.request<MagentoShippingInformationResult>('POST', `/V1/guest-carts/${cartId}/shipping-information`, payload);
+        return this.rest.request<MagentoShippingInformationResult>('POST', `/V1/guest-carts/${pathSegment(cartId)}/shipping-information`, payload);
       },
       setBillingAddress: async (
         cartId: string | null,
@@ -417,7 +426,7 @@ export class Magento {
         if (customerToken) {
           return this.rest.request<number>('POST', '/V1/carts/mine/billing-address', body);
         }
-        return this.rest.request<number>('POST', `/V1/guest-carts/${cartId}/billing-address`, body);
+        return this.rest.request<number>('POST', `/V1/guest-carts/${pathSegment(cartId)}/billing-address`, body);
       },
       placeOrder: async (
         cartId: string | null,
@@ -427,7 +436,7 @@ export class Magento {
         if (customerToken) {
           return this.rest.request<number>('POST', '/V1/carts/mine/payment-information', payload);
         }
-        return this.rest.request<number>('POST', `/V1/guest-carts/${cartId}/payment-information`, payload);
+        return this.rest.request<number>('POST', `/V1/guest-carts/${pathSegment(cartId)}/payment-information`, payload);
       },
     },
     cart: {
@@ -453,13 +462,13 @@ export class Magento {
         if (customerToken) {
           return this.rest.request<any>('GET', '/V1/carts/mine');
         }
-        return this.rest.request<any>('GET', `/V1/guest-carts/${cartId}`);
+        return this.rest.request<any>('GET', `/V1/guest-carts/${pathSegment(cartId)}`);
       },
       getTotals: async (cartId?: string | null, customerToken?: string | null) => {
         if (customerToken) {
           return this.rest.request<any>('GET', '/V1/carts/mine/totals');
         }
-        return this.rest.request<any>('GET', `/V1/guest-carts/${cartId}/totals`);
+        return this.rest.request<any>('GET', `/V1/guest-carts/${pathSegment(cartId)}/totals`);
       },
       addItem: async (cartId: string | null, item: any, customerToken?: string | null) => {
         const id = (cartId && !isNaN(Number(cartId))) ? Number(cartId) : cartId;
@@ -468,38 +477,38 @@ export class Magento {
             cartItem: { ...item, quote_id: id }
           });
         }
-        return this.rest.request<any>('POST', `/V1/guest-carts/${cartId}/items`, {
+        return this.rest.request<any>('POST', `/V1/guest-carts/${pathSegment(cartId)}/items`, {
           cartItem: { ...item, quote_id: id, quoteId: id }
         });
       },
       updateItem: async (cartId: string | null, itemId: number, item: any, customerToken?: string | null) => {
         const id = (cartId && !isNaN(Number(cartId))) ? Number(cartId) : cartId;
         if (customerToken) {
-          return this.rest.request<any>('PUT', `/V1/carts/mine/items/${itemId}`, {
+          return this.rest.request<any>('PUT', `/V1/carts/mine/items/${pathSegment(itemId)}`, {
             cartItem: { ...item, item_id: itemId, quote_id: id }
           });
         }
-        return this.rest.request<any>('PUT', `/V1/guest-carts/${cartId}/items/${itemId}`, {
+        return this.rest.request<any>('PUT', `/V1/guest-carts/${pathSegment(cartId)}/items/${pathSegment(itemId)}`, {
           cartItem: { ...item, item_id: itemId, quote_id: id, quoteId: id }
         });
       },
       removeItem: async (cartId: string | null, itemId: number, customerToken?: string | null) => {
         if (customerToken) {
-          return this.rest.request<any>('DELETE', `/V1/carts/mine/items/${itemId}`);
+          return this.rest.request<any>('DELETE', `/V1/carts/mine/items/${pathSegment(itemId)}`);
         }
-        return this.rest.request<any>('DELETE', `/V1/guest-carts/${cartId}/items/${itemId}`);
+        return this.rest.request<any>('DELETE', `/V1/guest-carts/${pathSegment(cartId)}/items/${pathSegment(itemId)}`);
       },
       applyCoupon: async (cartId: string | null, couponCode: string, customerToken?: string | null) => {
         if (customerToken) {
-          return this.rest.request<any>('PUT', `/V1/carts/mine/coupons/${encodeURIComponent(couponCode)}`);
+          return this.rest.request<any>('PUT', `/V1/carts/mine/coupons/${pathSegment(couponCode)}`);
         }
-        return this.rest.request<any>('PUT', `/V1/guest-carts/${cartId}/coupons/${encodeURIComponent(couponCode)}`);
+        return this.rest.request<any>('PUT', `/V1/guest-carts/${pathSegment(cartId)}/coupons/${pathSegment(couponCode)}`);
       },
       removeCoupon: async (cartId: string | null, customerToken?: string | null) => {
         if (customerToken) {
           return this.rest.request<any>('DELETE', '/V1/carts/mine/coupons');
         }
-        return this.rest.request<any>('DELETE', `/V1/guest-carts/${cartId}/coupons`);
+        return this.rest.request<any>('DELETE', `/V1/guest-carts/${pathSegment(cartId)}/coupons`);
       },
     },
   };
@@ -583,7 +592,15 @@ export class MagentoClient {
       return headers;
     };
 
-    this.rest = new MagentoRest(this.config.baseUrl, this.config.storeCode, authHeader);
+    // Magento's guest-cart routes are anonymous.
+    this.rest = new MagentoRest(this.config.baseUrl, this.config.storeCode, async () => {
+      const headers: Record<string, string> = {};
+      const customerToken = await this.tokenStore.getItem('customerToken');
+      if (customerToken) {
+        headers['Authorization'] = `Bearer ${customerToken}`;
+      }
+      return headers;
+    });
     this.authRest = new MagentoRest(this.config.baseUrl, this.config.authStoreCode, authHeader);
     this.adminRest = new MagentoRest(this.config.baseUrl, this.config.storeCode, async () => {
       const headers: Record<string, string> = {};
