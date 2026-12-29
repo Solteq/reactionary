@@ -32,7 +32,7 @@ import type { Magento, MagentoClient } from '../core/client.js';
 import type { MagentoCategoryFactory } from '../factories/category/category.factory.js';
 import createDebug from 'debug';
 import type { MagentoCategory, MagentoCategorySearchResult, MagentoCustomAttribute } from '../schema/magento.types.js';
-import { fetchCategoryByKey } from '../utils/magento-product-lookup.js';
+import { fetchCategoryByKey, ignoreMissingExternalId, itemsOf } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:category');
 
@@ -70,23 +70,17 @@ export class MagentoCategoryCapability<
     payload: CategoryQueryById,
   ): Promise<Result<CategoryFactoryCategoryOutput<TFactory>, NotFoundError>> {
     const client = await this.magentoApi.getClient();
-    try {
-      const response = await this.findCategoryByKey(client, payload.id.key);
-      if (!response) {
-        return error<NotFoundError>({
-          type: 'NotFound',
-          identifier: payload,
-        });
-      }
-      const cleanedResponse = await this.cleanupParentPointersForCategory(response);
-      return success(await this.factory.parseCategory(this.context, cleanedResponse));
-    } catch (e) {
-      debug('Error getting category by id', e);
+    const response = await this.findCategoryByKey(client, payload.id.key).catch((err) =>
+      ignoreMissingExternalId(err, 'categoryKeyField', this.config),
+    );
+    if (!response) {
       return error<NotFoundError>({
         type: 'NotFound',
         identifier: payload,
       });
     }
+    const cleanedResponse = await this.cleanupParentPointersForCategory(response);
+    return success(await this.factory.parseCategory(this.context, cleanedResponse));
   }
 
   @Reactionary({
@@ -103,24 +97,17 @@ export class MagentoCategoryCapability<
     params.set('searchCriteria[filterGroups][0][filters][0][condition_type]', 'eq');
     params.set('searchCriteria[pageSize]', '1');
 
-    try {
-      const response = await client.store.category.list(params);
-      if (!response.items || response.items.length === 0) {
-        return error<NotFoundError>({
-          type: 'NotFound',
-          identifier: payload,
-        });
-      }
-      return success(
-        await this.factory.parseCategory(this.context, await this.cleanupParentPointersForCategory(response.items[0]))
-      );
-    } catch (e) {
-      debug('Error getting category by slug', e);
+    const response: MagentoCategorySearchResult = await client.store.category.list(params);
+    const category = itemsOf(response)[0];
+    if (!category) {
       return error<NotFoundError>({
         type: 'NotFound',
         identifier: payload,
       });
     }
+    return success(
+      await this.factory.parseCategory(this.context, await this.cleanupParentPointersForCategory(category))
+    );
   }
 
 
@@ -164,8 +151,8 @@ export class MagentoCategoryCapability<
         params.set('searchCriteria[filterGroups][1][filters][0][condition_type]', 'eq');
       }
 
-      const response = await client.store.category.list(params);
-      const items = response.items || [];
+      const response: MagentoCategorySearchResult = await client.store.category.list(params);
+      const items = itemsOf(response);
 
       const results: CategoryFactoryCategoryOutput<TFactory>[] = [];
       for (const id of pathIds) {
@@ -306,6 +293,9 @@ export class MagentoCategoryCapability<
 
     const client = await this.magentoApi.getClient();
     const response = await client.store.category.getById(magentoId);
+    if (response?.id === undefined) {
+      throw new Error(`Magento answered the request for category ${magentoId} without a category.`);
+    }
     const keyAttr = response.custom_attributes?.find((a: MagentoCustomAttribute) => a.attribute_code === 'external_id');
 
     const key = String(keyAttr?.value || '-');

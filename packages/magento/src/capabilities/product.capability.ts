@@ -25,55 +25,9 @@ import type { MagentoClient } from '../core/client.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoProductFactory } from '../factories/product/product.factory.js';
 import type { MagentoProduct, MagentoProductSearchResult } from '../schema/magento.types.js';
-import { searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
+import { ignoreMissingExternalId, itemsOf, searchOneBy, searchProductByKey } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:product');
-
-function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, '');
-}
-
-function buildProductsSearchUrl(
-  baseUrl: string,
-  storeCode: string,
-  search: URLSearchParams,
-): string {
-  const params = new URLSearchParams(search);
-  params.set('searchCriteria[currentPage]', '1');
-
-  return `${normalizeBaseUrl(baseUrl)}/rest/${storeCode}/V1/products?${params.toString()}`;
-}
-
-async function adminSearchProducts(
-  config: MagentoConfiguration,
-  search: URLSearchParams,
-): Promise<MagentoProductSearchResult> {
-  const token = config.adminApiKey;
-  if (!token) {
-    throw new Error(
-      `Magento admin search requires admin token. Missing config.adminApiKey.`,
-    );
-  }
-
-  const url = buildProductsSearchUrl(config.baseUrl, config.storeCode, search);
-
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(
-      `Magento admin search failed: GET ${url} -> ${res.status} ${res.statusText}\n${text}`,
-    );
-  }
-
-  return (await res.json()) as MagentoProductSearchResult;
-}
 
 export class MagentoProductCapability<
   TFactory extends ProductFactory = MagentoProductFactory,
@@ -99,8 +53,14 @@ export class MagentoProductCapability<
     if (!search) {
       return undefined;
     }
-    const result = await adminSearchProducts(this.config, search);
-    return result.items?.[0];
+    return this.searchFirstProduct(search);
+  }
+
+  protected async searchFirstProduct(search: URLSearchParams): Promise<MagentoProduct | undefined> {
+    search.set('searchCriteria[currentPage]', '1');
+    const client = await this.magentoApi.getClient();
+    const result: MagentoProductSearchResult = await client.store.product.search(search);
+    return itemsOf(result)[0];
   }
 
   @Reactionary({
@@ -116,23 +76,10 @@ export class MagentoProductCapability<
       debug(`Fetching product by ID/key: ${key}`);
     }
 
-    try {
-      if (key.length > 0) {
-        const product = await this.findProductByKey(key);
-        if (!product) {
-          return success(this.createEmptyProduct(key));
-        }
-        return success(this.factory.parseProduct(this.context, product));
-      }
-
-      const product = await this.magentoApi.getProductBySKU(key);
-      return success(this.factory.parseProduct(this.context, product));
-    } catch (e) {
-      if (debug.enabled) {
-        debug(`Product with key ${key} not found. Error %O`, e);
-      }
-      return success(this.createEmptyProduct(key));
-    }
+    const product = key
+      ? await this.findProductByKey(key).catch((err) => ignoreMissingExternalId(err, 'productKeyField', this.config))
+      : undefined;
+    return success(product ? this.factory.parseProduct(this.context, product) : this.createEmptyProduct(key));
   }
 
   @Reactionary({
@@ -146,27 +93,15 @@ export class MagentoProductCapability<
       debug(`Fetching product by slug(url_key): ${payload.slug}`);
     }
 
-    try {
-      const result = await adminSearchProducts(this.config, searchOneBy('url_key', payload.slug));
-      const product = result.items?.[0];
-
-      if (!product) {
-        return error<NotFoundError>({
-          type: 'NotFound',
-          identifier: payload,
-        });
-      }
-
-      return success(this.factory.parseProduct(this.context, product));
-    } catch (e) {
-      if (debug.enabled) {
-        debug(`Slug lookup failed for ${payload.slug}. Error %O`, e);
-      }
+    const product = await this.searchFirstProduct(searchOneBy('url_key', payload.slug));
+    if (!product) {
       return error<NotFoundError>({
         type: 'NotFound',
         identifier: payload,
       });
     }
+
+    return success(this.factory.parseProduct(this.context, product));
   }
 
   @Reactionary({

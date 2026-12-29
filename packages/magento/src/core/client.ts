@@ -81,6 +81,17 @@ export class RequestContextTokenStore implements MagentoCustomStorage {
   }
 }
 
+export class MagentoRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly body: string,
+  ) {
+    super(message);
+    this.name = 'MagentoRequestError';
+  }
+}
+
 class MagentoRest {
   protected apiUrl: string;
   constructor(
@@ -88,7 +99,7 @@ class MagentoRest {
     private storeCode: string,
     private getAuthHeader: () => Promise<Record<string, string>>
   ) {
-      this.apiUrl = `${this.baseUrl}/rest/${this.storeCode}`;
+      this.apiUrl = `${this.baseUrl.replace(/\/+$/, '')}/rest/${this.storeCode}`;
    }
 
   private normalizeUrl(path: string) {
@@ -121,8 +132,10 @@ class MagentoRest {
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(
-        `Magento request failed: ${method} ${url} → ${res.status}\n${text}`
+      throw new MagentoRequestError(
+        `Magento request failed: ${method} ${url} → ${res.status}\n${text}`,
+        res.status,
+        text
       );
     }
 
