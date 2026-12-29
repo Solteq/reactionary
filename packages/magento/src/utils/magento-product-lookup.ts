@@ -1,3 +1,4 @@
+import * as z from 'zod';
 import { MagentoRequestError, type Magento, type MagentoClient } from '../core/client.js';
 import type {
   MagentoConfiguration,
@@ -34,21 +35,48 @@ export function itemsOf<T>(result: { items: T[] }): T[] {
 
 const warnedSettings = new Set<string>();
 
-/** Magento answers HTTP 400 to a filter on an attribute the store does not have. */
+const MagentoErrorBodySchema = z.object({
+  message: z.string().default(''),
+  parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).default([]),
+});
+
+/**
+ * Magento answers HTTP 400 to a filter on an attribute the store does not have:
+ * `{ "message": "The \"%1\" attribute name is invalid. ...", "parameters": ["external_id"] }`.
+ * The message can be translated, the attribute code is not.
+ */
+function isMissingExternalId(err: unknown): boolean {
+  if (!(err instanceof MagentoRequestError) || err.status !== 400) {
+    return false;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(err.body);
+  } catch {
+    return false;
+  }
+  const body = MagentoErrorBodySchema.safeParse(json);
+  return (
+    body.success &&
+    (Object.values(body.data.parameters).includes('external_id') ||
+      /(?<![\w=])external_id(?!\w)/.test(body.data.message))
+  );
+}
+
 export function ignoreMissingExternalId(
   err: unknown,
   setting: 'productKeyField' | 'categoryKeyField',
   config: MagentoConfiguration,
 ): undefined {
   const isDefault = (config[setting] ?? 'external_id') === 'external_id';
-  if (!isDefault || !(err instanceof MagentoRequestError) || err.status !== 400) {
+  if (!isDefault || !isMissingExternalId(err)) {
     throw err;
   }
   if (!warnedSettings.has(setting)) {
     warnedSettings.add(setting);
     console.warn(
-      `Magento refused a lookup by external_id (HTTP 400), so this key and every other counts as not found. ` +
-        `Set ${setting} in the Magento configuration if the store has no external_id attribute.`,
+      `Magento has no external_id attribute, so every key counts as not found. ` +
+        `Set ${setting} in the Magento configuration.`,
     );
   }
   return undefined;

@@ -32,7 +32,7 @@ To use another field, override the lookup in a subclass (`findProductByKey`, `fi
 
 ## Failed lookups
 
-`getById` and `getBySlug` of products and categories return a `Generic` error when Magento cannot be reached or refuses the request (401 or 5xx), and when an answer is not the expected list, such as a maintenance page. Only an empty search means that there is no such product or category: an empty product from `product.getById`, `NotFound` from the others.
+`getById` and `getBySlug` of products and categories return a `Generic` error when Magento cannot be reached or refuses the request (401, 5xx, or a 400 other than for a missing `external_id`), or sends something that is not a result, such as a maintenance page. Product search and breadcrumbs treat a maintenance page the same way. Only an empty search means that there is no such product or category: an empty product from `product.getById`, `NotFound` from the others.
 
 A store that has no `external_id` attribute and sets no key field gets that answer for every key too, and one warning in the log for products and one for categories. Set the key fields there.
 

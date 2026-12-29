@@ -114,7 +114,7 @@ describe('a failed lookup of a product or category', () => {
     beforeEach(() => {
       warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       fetchSpy.mockImplementation(async () =>
-        json({ message: 'The "external_id" attribute name is invalid. Reset the name and try again.' }, 400),
+        json({ message: 'The "%1" attribute name is invalid. Reset the name and try again.', parameters: ['external_id'] }, 400),
       );
     });
 
@@ -134,6 +134,29 @@ describe('a failed lookup of a product or category', () => {
         expect.stringContaining('productKeyField'),
         expect.stringContaining('categoryKeyField'),
       ]);
+    });
+
+    it.each([
+      ['a translated message with parameters', { message: 'Attribuutin nimi "%1" on virheellinen.', parameters: ['external_id'] }],
+      ['named parameters', { message: 'Invalid: %attribute', parameters: { attribute: 'external_id' } }],
+      ['a message that holds the name', { message: 'Attribuutin nimi "external_id" on virheellinen.' }],
+    ])('recognises the attribute in %s', async (_name, body) => {
+      fetchSpy.mockImplementation(async () => json(body, 400));
+      const { product, category } = shop();
+      expect((await product.getById({ identifier: { key: '7' } })).success).toBe(true);
+      expect(await category.getById({ id: { key: '7' } })).toMatchObject({ error: { type: 'NotFound' } });
+    });
+
+    it.each([
+      ['about something else', () => json({ message: 'The store "%1" is not valid.', parameters: ['default'] }, 400)],
+      ['about another attribute', () => json({ message: 'The "%1" attribute name is invalid.', parameters: ['my_external_id'] }, 400)],
+      ['that repeats the request', () => json({ message: 'Bad request: /V1/products?filters[0][field]=external_id' }, 400)],
+      ['without JSON', () => new Response('<html>Bad request external_id</html>', { status: 400 })],
+    ])('answers a 400 %s with a Generic error', async (_name, answer) => {
+      fetchSpy.mockImplementation(async () => answer());
+      const { product, category } = shop();
+      expect(await product.getById({ identifier: { key: '7' } })).toMatchObject({ error: { type: 'Generic' } });
+      expect(await category.getById({ id: { key: '7' } })).toMatchObject({ error: { type: 'Generic' } });
     });
 
     it('keeps the error of the breadcrumb and the children', async () => {

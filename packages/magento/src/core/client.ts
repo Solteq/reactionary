@@ -84,6 +84,7 @@ export class MagentoRequestError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly body: string,
   ) {
     super(message);
     this.name = 'MagentoRequestError';
@@ -132,7 +133,8 @@ class MagentoRest {
       const text = await res.text().catch(() => '');
       throw new MagentoRequestError(
         `Magento request failed: ${method} ${url} → ${res.status}\n${text}`,
-        res.status
+        res.status,
+        text
       );
     }
 
