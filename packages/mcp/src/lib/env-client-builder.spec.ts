@@ -26,6 +26,16 @@ describe('createReactionaryClientFromEnv', () => {
     );
   });
 
+  it('refuses an unknown Magento key field and accepts a known or empty one', () => {
+    const build = (env: Record<string, string>) => () =>
+      createReactionaryClientFromEnv({ env: { ENABLED_MAGENTO: 'true', ...env } });
+
+    expect(build({ MAGENTO_PRODUCT_KEY_FIELD: 'sku', MAGENTO_CATEGORY_KEY_FIELD: 'entity_id' })).not.toThrow();
+    expect(build({ MAGENTO_PRODUCT_KEY_FIELD: '', MAGENTO_CATEGORY_KEY_FIELD: '' })).not.toThrow();
+    expect(build({ MAGENTO_PRODUCT_KEY_FIELD: 'id' })).toThrow();
+    expect(build({ MAGENTO_CATEGORY_KEY_FIELD: 'sku' })).toThrow();
+  });
+
   it('filters empty comma-separated env list entries', () => {
     expect(parseCommaSeparatedEnvList(' facets.name , ,facets.brand,')).toEqual([
       'facets.name',

@@ -70,6 +70,10 @@ export class MagentoProductReviewsCapability<
     this.factory = factory;
   }
 
+  protected resolveProductSku(key: string): Promise<string | null> {
+    return resolveProductSku(this.magentoApi, key, this.config.productKeyField);
+  }
+
   /**
    * The name of the Magento rating that carries the overall star score. Stores
    * can define several named ratings; override to pick a different one.
@@ -141,7 +145,7 @@ export class MagentoProductReviewsCapability<
   public override async getRatingSummary(
     query: ProductReviewsGetRatingSummaryQuery,
   ): Promise<Result<ProductReviewsFactoryRatingOutput<TFactory>>> {
-    const sku = await resolveProductSku(this.magentoApi, query.product.key);
+    const sku = await this.resolveProductSku(query.product.key);
     const product = sku ? await this.fetchRatingSummary(sku) : null;
 
     // An unresolvable product yields the empty summary rather than an error, so
@@ -169,7 +173,7 @@ export class MagentoProductReviewsCapability<
     const pageSize = query.paginationOptions?.pageSize ?? DEFAULT_PAGE_SIZE;
     const pageNumber = query.paginationOptions?.pageNumber ?? 1;
 
-    const sku = await resolveProductSku(this.magentoApi, query.product.key);
+    const sku = await this.resolveProductSku(query.product.key);
     const product = sku
       ? await this.fetchReviews(sku, pageSize, pageNumber)
       : null;
@@ -205,7 +209,7 @@ export class MagentoProductReviewsCapability<
       });
     }
 
-    const sku = await resolveProductSku(this.magentoApi, mutation.product.key);
+    const sku = await this.resolveProductSku(mutation.product.key);
     if (!sku) {
       return error<NotFoundError>({
         type: 'NotFound',

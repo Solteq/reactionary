@@ -10,7 +10,11 @@ import {
 import type { CommercetoolsConfiguration } from '@reactionary/commercetools';
 import { withCommercetoolsCapabilities } from '@reactionary/commercetools';
 import { withAlgoliaCapabilities, type AlgoliaConfiguration } from '@reactionary/algolia';
-import { withMagentoCapabilities } from '@reactionary/magento';
+import {
+  MagentoCategoryKeyFieldSchema,
+  MagentoProductKeyFieldSchema,
+  withMagentoCapabilities,
+} from '@reactionary/magento';
 import type { MagentoConfiguration } from '@reactionary/magento';
 import { withMedusaCapabilities } from '@reactionary/medusa';
 import { withUnomiCapabilities } from '@reactionary/unomi';
@@ -73,6 +77,12 @@ export function getMagentoTestConfiguration(): MagentoConfiguration {
     rootCategoryId: process.env['MAGENTO_ROOT_CATEGORY_ID'] || '2',
     graphqlUrl: process.env['MAGENTO_GRAPHQL_URL'] || undefined,
     reviewRatingCode: process.env['MAGENTO_REVIEW_RATING_CODE'] || undefined,
+    productKeyField: MagentoProductKeyFieldSchema.optional().parse(
+      process.env['MAGENTO_PRODUCT_KEY_FIELD'] || undefined,
+    ),
+    categoryKeyField: MagentoCategoryKeyFieldSchema.optional().parse(
+      process.env['MAGENTO_CATEGORY_KEY_FIELD'] || undefined,
+    ),
     allCurrencies: [],
   };
 }

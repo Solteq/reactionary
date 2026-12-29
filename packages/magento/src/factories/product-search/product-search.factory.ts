@@ -17,6 +17,7 @@ import {
 import type * as z from 'zod';
 import type { MagentoConfiguration } from '../../schema/configuration.schema.js';
 import type { MagentoProduct, MagentoProductSearchResult } from '../../schema/magento.types.js';
+import { getProductKey } from '../../utils/magento-product.js';
 
 function getCustomAttribute(product: MagentoProduct, code: string): string | undefined {
   if (!product.custom_attributes) return undefined;
@@ -86,12 +87,19 @@ export class MagentoProductSearchFactory<
     return ProductSearchResultItemComplianceDataSchema.parse({});
   }
 
+  protected parseKey(product: MagentoProduct): string {
+    const keyField = this.config.productKeyField ?? 'external_id';
+    if (keyField === 'external_id') {
+      return product.id !== undefined ? String(product.id) : product.sku;
+    }
+    return getProductKey(product, keyField);
+  }
+
   protected parseProductSearchResultItem(
     _context: RequestContext,
     product: MagentoProduct,
   ): ProductSearchResultItem {
-    const idKey = product.id !== undefined ? String(product.id) : product.sku;
-    const identifier = { key: idKey };
+    const identifier = { key: this.parseKey(product) };
     const slug =
       getCustomAttribute(product, 'url_key') ??
       getCustomAttribute(product, 'url_path') ??

@@ -11,7 +11,12 @@ import {
   type RequestContext,
 } from '@reactionary/core';
 import { withFakeCapabilities, type FakeConfiguration } from '@reactionary/fake';
-import { withMagentoCapabilities, type MagentoConfiguration } from '@reactionary/magento';
+import {
+  MagentoCategoryKeyFieldSchema,
+  MagentoProductKeyFieldSchema,
+  withMagentoCapabilities,
+  type MagentoConfiguration,
+} from '@reactionary/magento';
 import { withMedusaCapabilities } from '@reactionary/medusa';
 import {
   withMeilisearchCapabilities,
@@ -274,6 +279,12 @@ function getMagentoConfiguration(env: NodeJS.ProcessEnv): MagentoConfiguration {
     rootCategoryId: env['MAGENTO_ROOT_CATEGORY_ID'] || '2',
     graphqlUrl: env['MAGENTO_GRAPHQL_URL'] || undefined,
     reviewRatingCode: env['MAGENTO_REVIEW_RATING_CODE'] || undefined,
+    productKeyField: MagentoProductKeyFieldSchema.optional().parse(
+      env['MAGENTO_PRODUCT_KEY_FIELD'] || undefined,
+    ),
+    categoryKeyField: MagentoCategoryKeyFieldSchema.optional().parse(
+      env['MAGENTO_CATEGORY_KEY_FIELD'] || undefined,
+    ),
     allCurrencies: [],
   };
 }

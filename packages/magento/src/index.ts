@@ -13,6 +13,7 @@ export * from './core/initialize.js';
 export * from './core/initialize.types.js';
 export * from './core/client.js';
 export * from './factories/index.js';
+export * from './utils/magento-category.js';
 export * from './utils/magento-product.js';
 export * from './utils/magento-review.js';
 export * from './capabilities/product.capability.js';

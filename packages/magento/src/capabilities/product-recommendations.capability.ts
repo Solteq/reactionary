@@ -24,6 +24,7 @@ import type {
   MagentoProductLinkType,
 } from '../schema/magento.types.js';
 import {
+  fetchCategoryByKey,
   fetchProductsBySkus,
   fetchProductsInCategory,
   findCategoryByName,
@@ -49,6 +50,10 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
   ) {
     super(cache, context);
     this.config = config;
+  }
+
+  protected resolveProductSku(key: string): Promise<string | null> {
+    return resolveProductSku(this.magentoApi, key, this.config.productKeyField);
   }
 
   protected getRelatedLinkType(): MagentoProductLinkType {
@@ -86,7 +91,7 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     linkType: MagentoProductLinkType,
     numberOfRecommendations: number,
   ): Promise<MagentoProduct[]> {
-    const sku = await resolveProductSku(this.magentoApi, sourceProduct.key);
+    const sku = await this.resolveProductSku(sourceProduct.key);
     if (!sku) {
       return [];
     }
@@ -119,6 +124,7 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     const category = await findCategoryByName(
       this.magentoApi,
       query.collectionName,
+      this.config,
     );
 
     if (!category) {
@@ -179,14 +185,22 @@ export class MagentoProductRecommendationsCapability extends ProductRecommendati
     );
   }
 
+  protected async resolveCategoryId(key: string): Promise<string | null> {
+    if (this.config.categoryKeyField === 'entity_id') {
+      const found = await fetchCategoryByKey(await this.magentoApi.getClient(), key, this.config);
+      return found ? String(found.id) : null;
+    }
+    const category = await findCategoryByName(this.magentoApi, key, this.config);
+    return category ? String(category.id) : key;
+  }
+
   protected override async getTrendingInCategoryRecommendations(
     query: ProductRecommendationAlgorithmTrendingInCategoryQuery,
   ): Promise<ProductRecommendation[]> {
-    const category = await findCategoryByName(
-      this.magentoApi,
-      query.sourceCategory.key,
-    );
-    const categoryId = category ? String(category.id) : query.sourceCategory.key;
+    const categoryId = await this.resolveCategoryId(query.sourceCategory.key);
+    if (!categoryId) {
+      return [];
+    }
 
     try {
       const products = await fetchProductsInCategory(

@@ -32,6 +32,7 @@ import type { Magento, MagentoClient } from '../core/client.js';
 import type { MagentoCategoryFactory } from '../factories/category/category.factory.js';
 import createDebug from 'debug';
 import type { MagentoCategory, MagentoCategorySearchResult, MagentoCustomAttribute } from '../schema/magento.types.js';
+import { fetchCategoryByKey } from '../utils/magento-product-lookup.js';
 
 const debug = createDebug('reactionary:magento:category');
 
@@ -56,6 +57,11 @@ export class MagentoCategoryCapability<
     this.factory = factory;
   }
 
+  /** Looks a category up by its key. */
+  protected async findCategoryByKey(client: Magento, key: string): Promise<MagentoCategory | null> {
+    return fetchCategoryByKey(client, key, this.config);
+  }
+
   @Reactionary({
     inputSchema: CategoryQueryByIdSchema,
     outputSchema: CategorySchema,
@@ -65,7 +71,7 @@ export class MagentoCategoryCapability<
   ): Promise<Result<CategoryFactoryCategoryOutput<TFactory>, NotFoundError>> {
     const client = await this.magentoApi.getClient();
     try {
-      const response = await client.store.category.getByExternalId(payload.id.key);
+      const response = await this.findCategoryByKey(client, payload.id.key);
       if (!response) {
         return error<NotFoundError>({
           type: 'NotFound',
@@ -131,7 +137,7 @@ export class MagentoCategoryCapability<
 
 
 
-      const category = await client.store.category.getByExternalId(payload.id.key);
+      const category = await this.findCategoryByKey(client, payload.id.key);
       if (!category) {
         return error({
           type: 'NotFound',
@@ -152,6 +158,11 @@ export class MagentoCategoryCapability<
       params.set('searchCriteria[filterGroups][0][filters][0][field]', 'entity_id');
       params.set('searchCriteria[filterGroups][0][filters][0][value]', pathIds.join(','));
       params.set('searchCriteria[filterGroups][0][filters][0][condition_type]', 'in');
+      if (this.config.categoryKeyField === 'entity_id') {
+        params.set('searchCriteria[filterGroups][1][filters][0][field]', 'is_active');
+        params.set('searchCriteria[filterGroups][1][filters][0][value]', '1');
+        params.set('searchCriteria[filterGroups][1][filters][0][condition_type]', 'eq');
+      }
 
       const response = await client.store.category.list(params);
       const items = response.items || [];
@@ -179,8 +190,7 @@ export class MagentoCategoryCapability<
     payload: CategoryQueryForChildCategories,
   ): Promise<Result<CategoryFactoryPaginatedOutput<TFactory>>> {
 
-    // since the key is the external_id which is not the actual category id in magento, we need to first fetch the category to get the real id, then fetch the children based on that id
-    // this is not ideal, but unfortunately magento does not support filtering by custom attributes in the way we would need to do it in a single query
+    // Magento cannot filter categories by an attribute of their parent, so the id of the parent is read first.
     const client = await this.magentoApi.getClient();
 
     const parentId = await this.translateCategoryKeyToMagentoId(client, payload.parentId.key);
@@ -250,27 +260,30 @@ export class MagentoCategoryCapability<
     );
   }
 
+  protected categoryCacheKey(mapping: 'category_key_to_id' | 'category_id_to_key', value: string): string {
+    const keyField = this.config.categoryKeyField ?? 'external_id';
+    return keyField === 'external_id' ? `${mapping}:${value}` : `${mapping}:${keyField}:${value}`;
+  }
+
   protected async cacheCategoryKeyToIdMapping(key: string, id: string) {
-    await this.cache.put(`category_key_to_id:${key}`, id, {
+    await this.cache.put(this.categoryCacheKey('category_key_to_id', key), id, {
       ttlSeconds: 60 * 60, // cache for 1 hour
       dependencyIds: [`category_key:${key}`],
     });
 
-    await this.cache.put(`category_id_to_key:${id}`, key, {
+    await this.cache.put(this.categoryCacheKey('category_id_to_key', id), key, {
       ttlSeconds: 60 * 60, // cache for 1 hour
       dependencyIds: [`category_id:${id}`],
     });
   }
 
   protected async translateCategoryKeyToMagentoId(client: Magento, key: string): Promise<string | null> {
-    // since the key is the external_id which is not the actual category id in magento, we need to first fetch the category to get the real id
-    // this is not ideal, but unfortunately magento does not support filtering by custom attributes in the way we would need to do it in a single query
-    const cachedValue = await this.cache.get(`category_key_to_id:${key}`, z.string());
+    const cachedValue = await this.cache.get(this.categoryCacheKey('category_key_to_id', key), z.string());
     if (cachedValue) {
       return cachedValue;
     }
 
-    const response = await client.store.category.getByExternalId(key);
+    const response = await this.findCategoryByKey(client, key);
 
     if (!response) {
       return null;
@@ -282,7 +295,11 @@ export class MagentoCategoryCapability<
   }
 
   protected async translateMagentoIdToCategoryKey(magentoId: string): Promise<string | null> {
-    const categoryCacheKey = await this.cache.get(`category_id_to_key:${magentoId}`, z.string());
+    if (this.config.categoryKeyField === 'entity_id') {
+      return magentoId;
+    }
+
+    const categoryCacheKey = await this.cache.get(this.categoryCacheKey('category_id_to_key', magentoId), z.string());
     if (categoryCacheKey) {
       return categoryCacheKey;
     }

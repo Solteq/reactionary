@@ -66,7 +66,7 @@ export class MagentoProductFactory<
   ): z.output<TProductSchema> {
     const sku = data.sku;
 
-    const identifier = ProductIdentifierSchema.parse({ key: getProductKey(data) });
+    const identifier = ProductIdentifierSchema.parse({ key: getProductKey(data, this.config.productKeyField) });
 
     const name = data.name || sku;
     const slug =

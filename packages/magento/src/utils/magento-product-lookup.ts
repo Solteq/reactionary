@@ -1,6 +1,11 @@
-import type { MagentoClient } from '../core/client.js';
+import type { Magento, MagentoClient } from '../core/client.js';
+import type {
+  MagentoConfiguration,
+  MagentoProductKeyField,
+} from '../schema/configuration.schema.js';
 import type {
   MagentoCategory,
+  MagentoCategorySearchResult,
   MagentoProduct,
 } from '../schema/magento.types.js';
 
@@ -19,17 +24,65 @@ function singleFilter(
   return params;
 }
 
-/**
- * Reactionary addresses products by their `external_id`, while the Magento
- * catalogue endpoints key off SKU. Falls back to `entity_id` and finally to
- * treating the key as a SKU directly.
- */
+export function searchOneBy(field: string, value: string): URLSearchParams {
+  const params = singleFilter(field, value);
+  params.set('searchCriteria[pageSize]', '1');
+  return params;
+}
+
+function searchEnabledByEntityId(key: string, enabledField: 'status' | 'is_active'): URLSearchParams | null {
+  // MySQL compares entity_id with the leading digits of a string, so '56-abc' would find 56.
+  if (!/^[1-9]\d*$/.test(key)) {
+    return null;
+  }
+  const params = searchOneBy('entity_id', key);
+  params.set('searchCriteria[filterGroups][1][filters][0][field]', enabledField);
+  params.set('searchCriteria[filterGroups][1][filters][0][value]', '1');
+  params.set('searchCriteria[filterGroups][1][filters][0][condition_type]', 'eq');
+  return params;
+}
+
+export function searchProductByKey(
+  key: string,
+  keyField: MagentoProductKeyField = 'external_id',
+): URLSearchParams | null {
+  return keyField === 'entity_id' ? searchEnabledByEntityId(key, 'status') : searchOneBy(keyField, key);
+}
+
+export async function fetchCategoryByKey(
+  client: Magento,
+  key: string,
+  config: MagentoConfiguration,
+): Promise<MagentoCategory | null> {
+  const byEntityId = config.categoryKeyField === 'entity_id';
+  const params = byEntityId ? searchEnabledByEntityId(key, 'is_active') : searchOneBy('external_id', key);
+  if (!params) {
+    return null;
+  }
+  const response: MagentoCategorySearchResult = await client.store.category.list(params);
+  const category = response.items?.[0] ?? null;
+  if (byEntityId && !category?.path?.split('/').includes(config.rootCategoryId)) {
+    return null;
+  }
+  return category;
+}
+
+/** The Magento catalogue endpoints key off SKU, so a product key is resolved to one. */
 export async function resolveProductSku(
   magentoApi: MagentoClient,
   key: string,
+  keyField: MagentoProductKeyField = 'external_id',
 ): Promise<string | null> {
-  const byExternalId = singleFilter('external_id', key);
-  byExternalId.set('searchCriteria[pageSize]', '1');
+  if (keyField === 'sku') {
+    return key;
+  }
+  if (keyField === 'entity_id') {
+    const params = searchProductByKey(key, keyField);
+    const found = params ? await magentoApi.searchProducts(params) : undefined;
+    return found?.items?.[0]?.sku ?? null;
+  }
+
+  const byExternalId = searchOneBy('external_id', key);
 
   try {
     const result = await magentoApi.searchProducts(byExternalId);
@@ -42,8 +95,7 @@ export async function resolveProductSku(
   }
 
   if (/^\d+$/.test(key)) {
-    const byEntityId = singleFilter('entity_id', key);
-    byEntityId.set('searchCriteria[pageSize]', '1');
+    const byEntityId = searchOneBy('entity_id', key);
     try {
       const result = await magentoApi.searchProducts(byEntityId);
       const product = result.items?.[0];
@@ -92,27 +144,31 @@ export async function fetchProductsInCategory(
   return result.items ?? [];
 }
 
-/**
- * Magento has no notion of a product collection, so a collection name is
- * resolved against the category tree by `external_id`, `url_key` and `name`.
- */
+/** Magento has no notion of a product collection, so a collection name is resolved against the category tree. */
 export async function findCategoryByName(
   magentoApi: MagentoClient,
   collectionName: string,
+  config: MagentoConfiguration,
 ): Promise<MagentoCategory | null> {
   const client = await magentoApi.getClient();
 
-  for (const field of ['external_id', 'url_key', 'name']) {
-    const params = singleFilter(field, collectionName);
-    params.set('searchCriteria[pageSize]', '1');
+  const findBy = async (field: string): Promise<MagentoCategory | undefined> =>
+    (await client.store.category.list(searchOneBy(field, collectionName))).items?.[0];
+
+  const searches = [
+    () => fetchCategoryByKey(client, collectionName, config),
+    () => findBy('url_key'),
+    () => findBy('name'),
+  ];
+
+  for (const search of searches) {
     try {
-      const response = await client.store.category.list(params);
-      const category = response.items?.[0];
+      const category = await search();
       if (category) {
         return category;
       }
     } catch {
-      // try the next field
+      // try the next search
     }
   }
 

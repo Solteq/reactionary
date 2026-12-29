@@ -134,6 +134,7 @@ export function withMagentoCapabilities<T extends MagentoCapabilities>(
           factory: new MagentoCategoryFactory(
             CategorySchema,
             CategoryPaginatedResultSchema,
+            config.categoryKeyField,
           ),
           capability: (args) =>
             new MagentoCategoryCapability(

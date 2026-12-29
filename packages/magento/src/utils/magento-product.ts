@@ -10,7 +10,7 @@ import {
   type ProductVariantIdentifier,
 } from '@reactionary/core';
 import createDebug from 'debug';
-import type { MagentoConfiguration } from '../schema/configuration.schema.js';
+import type { MagentoConfiguration, MagentoProductKeyField } from '../schema/configuration.schema.js';
 import type { MagentoProduct } from '../schema/magento.types.js';
 
 const debug = createDebug('reactionary:magento:product-media');
@@ -40,7 +40,16 @@ export function getProductExternalId(
   return getCustomAttribute(product, 'external_id');
 }
 
-export function getProductKey(product: MagentoProduct): string {
+export function getProductKey(
+  product: MagentoProduct,
+  keyField: MagentoProductKeyField = 'external_id',
+): string {
+  if (keyField === 'sku') {
+    return product.sku;
+  }
+  if (keyField === 'entity_id') {
+    return String(product.id);
+  }
   return (
     getProductExternalId(product) ??
     (product.id !== undefined ? String(product.id) : product.sku)
@@ -163,7 +172,7 @@ export function buildProductSearchResultItemVariant(
 
 /**
  * Builds the search-result representation used by the association and
- * recommendation capabilities, which key products by their `external_id`.
+ * recommendation capabilities.
  */
 export function buildProductSearchResultItem(
   config: MagentoConfiguration,
@@ -175,7 +184,7 @@ export function buildProductSearchResultItem(
   }
 
   return {
-    identifier: { key: getProductKey(product) },
+    identifier: { key: getProductKey(product, config.productKeyField) },
     name: product.name || product.sku,
     slug:
       getCustomAttribute(product, 'url_key') ??
