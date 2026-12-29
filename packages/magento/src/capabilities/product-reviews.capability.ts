@@ -25,7 +25,7 @@ import {
   type Result,
 } from '@reactionary/core';
 import createDebug from 'debug';
-import type { MagentoClient } from '../core/client.js';
+import { MagentoGraphQLResponseError, type MagentoClient } from '../core/client.js';
 import type { MagentoProductReviewsFactory } from '../factories/product-reviews/product-reviews.factory.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type {
@@ -107,8 +107,8 @@ export class MagentoProductReviewsCapability<
   protected isPagePastEnd(err: unknown, pageNumber: number): boolean {
     return (
       pageNumber > 1 &&
-      err instanceof Error &&
-      err.message.includes('currentPage')
+      err instanceof MagentoGraphQLResponseError &&
+      err.errors.every((e) => e.message.includes('currentPage'))
     );
   }
 

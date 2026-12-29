@@ -5,6 +5,7 @@ import type {
   MagentoCheckoutState,
   MagentoCreateProductReviewInput,
   MagentoCreateProductReviewResult,
+  MagentoGraphQLError,
   MagentoGraphQLResponse,
   MagentoPaymentMethod,
   MagentoPlaceOrderPayload,
@@ -135,6 +136,13 @@ class MagentoRest {
   }
 }
 
+export class MagentoGraphQLResponseError extends Error {
+  constructor(public readonly errors: MagentoGraphQLError[]) {
+    super(`Magento GraphQL request failed: ${errors.map((e) => e.message).join('; ')}`);
+    this.name = 'MagentoGraphQLResponseError';
+  }
+}
+
 /**
  * Reviews and ratings are absent from the Magento REST API, so they are read
  * and written over GraphQL. The store scope travels in the `Store` header
@@ -175,11 +183,7 @@ export class MagentoGraphQL {
     // GraphQL reports failures with a 200 and a populated `errors` array.
     const payload = (await res.json()) as MagentoGraphQLResponse<T>;
     if (payload.errors && payload.errors.length > 0) {
-      throw new Error(
-        `Magento GraphQL request failed: ${payload.errors
-          .map((e) => e.message)
-          .join('; ')}`
-      );
+      throw new MagentoGraphQLResponseError(payload.errors);
     }
 
     if (payload.data === undefined || payload.data === null) {
