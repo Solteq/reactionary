@@ -9,7 +9,7 @@ import {
 } from '@reactionary/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MagentoProductReviewsCapability } from '../capabilities/product-reviews.capability.js';
-import type { MagentoClient } from '../core/client.js';
+import { MagentoClient, MagentoGraphQLResponseError } from '../core/client.js';
 import { MagentoProductReviewsFactory } from '../factories/product-reviews/product-reviews.factory.js';
 import type { MagentoConfiguration } from '../schema/configuration.schema.js';
 import type { MagentoProductReview } from '../schema/magento.types.js';
@@ -235,7 +235,9 @@ describe('MagentoProductReviewsCapability', () => {
 
   it('returns an empty page when Magento rejects the requested page', async () => {
     magentoApi.getProductReviews.mockRejectedValue(
-      new Error('currentPage value 99 specified is greater than the number of pages available'),
+      new MagentoGraphQLResponseError([
+        { message: 'currentPage value 99 specified is greater than the number of pages available' },
+      ]),
     );
 
     const result = await capability.findReviews({
@@ -259,6 +261,45 @@ describe('MagentoProductReviewsCapability', () => {
     });
 
     expect(result).toMatchObject({ success: false, error: { type: 'Generic' } });
+  });
+
+  describe('a rejected page over HTTP', () => {
+    const pageError = 'currentPage value 1 specified is greater than the number of pages available.';
+
+    const findPageTwo = async (body: unknown, status: number) => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+        String(input).includes('/graphql')
+          ? new Response(JSON.stringify(body), { status })
+          : new Response(JSON.stringify({ items: [{ sku: 'SKU-1' }] }), {
+              headers: { 'content-type': 'application/json' },
+            }),
+      );
+      try {
+        return await new MagentoProductReviewsCapability(
+          config,
+          new NoOpCache(),
+          reqCtx,
+          new MagentoClient(config, reqCtx),
+          createFactory(),
+        ).findReviews({ product: { key: 'product_1' }, paginationOptions: { pageNumber: 2, pageSize: 1 } });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    };
+
+    it('is an empty page when GraphQL reports it', async () => {
+      expect(await findPageTwo({ errors: [{ message: pageError }] }, 200)).toMatchObject({
+        success: true,
+        value: { items: [], totalCount: 0 },
+      });
+    });
+
+    it.each([
+      ['an HTTP 500 that repeats the query', { query: 'reviews(currentPage: $currentPage)' }, 500],
+      ['another GraphQL error beside it', { errors: [{ message: pageError }, { message: 'Internal server error' }] }, 200],
+    ])('is an error for %s', async (_name, body, status) => {
+      expect(await findPageTwo(body, status)).toMatchObject({ success: false, error: { type: 'Generic' } });
+    });
   });
 
   it('does not cache a failed read as an empty result', async () => {
