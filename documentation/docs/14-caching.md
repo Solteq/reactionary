@@ -7,6 +7,50 @@ Queries decorated for caching store their result through the `Cache` you give th
 - `RedisCache` stores entries in Redis. It reads the connection URL from `REDIS_URL` unless you pass one.
 - `CloudflareKvCache` stores entries in Cloudflare Workers KV.
 
+## Sharing one cache
+
+### Several storefronts: a prefix each
+
+Give every storefront that shares a Redis database or a KV namespace its own `keyPrefix`. `RedisCache` and `CloudflareKvCache` both use `reactionary:` unless you set it, so two storefronts that leave it out read each other's entries.
+
+```ts
+new RedisCache(process.env.REDIS_URL, { keyPrefix: 'shop-a:' });
+```
+
+`invalidate()` and `clear()` stay within the prefix. Do not use a prefix that starts with another's, because `clear()` of the shorter one also removes the keys of the longer one.
+
+### One storefront, several answers: a partition
+
+A cache key holds the query and, for queries that depend on them, the locale and the currency. If one application serves several stores, tenants or backend configurations from one cache, or sends a customer's login with its queries, the same query can have different answers. Tell the client what else its entries depend on:
+
+```ts
+const client = new ClientBuilder(requestContext)
+  .withCapability(/* ... */)
+  .withCache(cache, {
+    partition: ({ session, storeIdentifier }) =>
+      session.identityContext.identity.type === 'Registered' ? null : storeIdentifier.key,
+  })
+  .build();
+```
+
+`partition` is asked at every read and write until it returns `null`, with the request context of the client. It must answer at once, so it cannot be an async function.
+
+| It returns | The client |
+|---|---|
+| a string | shares entries only with clients that return the same string |
+| `undefined`, or there is no `partition` | uses the keys as they are |
+| `null` | neither reads nor writes the cache from then on, even if a later call returns something else |
+
+- The partition is part of every key the client uses, also of the keys that capabilities build themselves, and of what you read and write through `client.cache`. The key becomes `partition:<URI-encoded partition>:<key>`. `meta.cache.key` of a result does not show it.
+- `invalidate()` and `clear()` reach every partition, from any client of that cache, also one whose partition is `null`.
+- Name everything the answers depend on, such as the store code of the backend next to the store. Entries that need not be apart cost extra misses.
+- The partition is readable in the cache. Use an id, not a token or personal data.
+- If the function throws, or returns anything else than the table says, the client does not use the cache from then on and logs a warning. The queries are answered by the backend.
+
+Build a client per request. When the partition of a client changes, it reads from the new partition but writes nothing any more, because an answer that was fetched before the change can arrive after it.
+
+The client only notices what `partition` returns when it reads or writes the cache. During a sign-in an adapter can hold the customer's login before `identity.type` is `Registered`. If your application runs cached queries on the same client at that time, return `null` from the moment you start the sign-in.
+
 ## Cloudflare Workers KV
 
 Add a KV namespace binding to the Worker in `wrangler.toml`:
