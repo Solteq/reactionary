@@ -83,6 +83,11 @@ export const ExperimentPropertiesSchema = z.object({
   version: slug(12).meta({ description: 'The version the visitor was shown, control included.' }),
 });
 
+/** What Unomi's optimization-test rule reads: `event.target.properties.variantId`. */
+export const OptimizationTestPropertiesSchema = z.object({
+  variantId: slug(12).meta({ description: 'The version the visitor was shown, control included. Unomi stores it as `optimizationTest_<itemId>` on the session.' }),
+});
+
 export const TraitPropertiesSchema = z.object({
   trait: slug(29).meta({ description: 'What was declared, e.g. "trade".' }),
   value: slug(29).meta({ description: 'The declared value, e.g. "electrician". A concept slug when the trait mirrors a taxonomy vocabulary.' }),
@@ -90,6 +95,8 @@ export const TraitPropertiesSchema = z.object({
 
 /** `exp.<experimentKey>.<version>`: a whole version of an experiment, which is also the key of its CDP segment. */
 export const EXPERIMENT_ITEM_ID_PATTERN = '^exp\\.[a-z0-9][a-z0-9_-]*\\.[a-z0-9][a-z0-9_-]*$';
+/** `<experimentKey>`: Unomi's optimization-test rule names the session property after it. */
+export const OPTIMIZATION_TEST_ITEM_ID_PATTERN = '^[a-z0-9][a-z0-9_-]*$';
 /** `<trait>.<value>` */
 export const TRAIT_ITEM_ID_PATTERN = '^[a-z0-9][a-z0-9_-]*\\.[a-z0-9][a-z0-9_-]*$';
 
@@ -108,6 +115,14 @@ export const itemDefinitions = [
     description: 'An experiment version the visitor was exposed to. The itemId is exp.<experimentKey>.<version>.',
     itemIdPattern: EXPERIMENT_ITEM_ID_PATTERN,
     properties: ExperimentPropertiesSchema,
+  },
+  {
+    name: 'optimizationTest',
+    title: 'OptimizationTest',
+    description:
+      'An experiment in the form the optimization-test plugin of Apache Unomi reads. The itemId is the experiment key; the rule copies properties.variantId to the session property optimizationTest_<itemId>.',
+    itemIdPattern: OPTIMIZATION_TEST_ITEM_ID_PATTERN,
+    properties: OptimizationTestPropertiesSchema,
   },
   {
     name: 'trait',

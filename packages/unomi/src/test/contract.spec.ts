@@ -342,9 +342,15 @@ describe('Unomi event contract', () => {
       }
     });
 
-    it('maps each event to a distinct reactionary analytics type', () => {
-      const types = events.map((e) => e.analyticsType);
+    it('maps each main event to a distinct reactionary analytics type', () => {
+      const types = events.filter((e) => !e.companion).map((e) => e.analyticsType);
       expect(new Set(types).size).toBe(types.length);
+    });
+
+    it('sends every companion next to a main event of its analytics type', () => {
+      for (const companion of events.filter((e) => e.companion)) {
+        expect(events.some((e) => !e.companion && e.analyticsType === companion.analyticsType), companion.name).toBe(true);
+      }
     });
 
     it('carries concepts and categories on every product-like target', () => {

@@ -35,6 +35,7 @@ The Solteq `exceptional-insights-cli` repository keeps them under `base/` and de
 | `order-placed`, `order-reordered` | `orderPlaced`, `orderReordered` | order |
 | `store-selected` | `storeSelected` | store |
 | `experiment-exposed` | `experimentExposed` | experiment (`exp.<key>.<version>`) |
+| `experiment-exposed` (companion) | `optimizationTestEvent` | optimizationTest (`<key>`, `properties.variantId` = version) |
 | `trait-declared` | `traitDeclared` | trait (`<trait>.<value>`) |
 | `newsletter-subscribed`, `user-registered`, `company-registered` | `newsletterSubscribed`, `userRegistered`, `companyRegistered` | none |
 | `user-logged-in` | `login` (built in) | none, `properties.userId` is a SHA-256 of the user id |
@@ -56,6 +57,14 @@ What the events carry beyond what the storefront passes is looked up through the
   so `/da-DK/campaign/springtime/` and `/da-DK/campaign/springtime` are one page. The language prefix is kept: storefront slugs are localized, so
   the paths of two languages are not the same page. A condition on the path can match the end of it (`endsWith`) to cover the prefix.
 - **Coupons.** The checkout does not carry the coupon codes, so `orderPlaced.couponCodes` is always empty. `couponApplied` has the code.
+
+### Experiments and the optimization-test plugin
+
+An exposure is sent twice: as `experimentExposed` (target `exp.<key>.<version>`, the key of the experiment's CDP segment) and as
+`optimizationTestEvent` (target itemId `<key>`, `properties.variantId` the version). The second is the event the optimization-test plugin of
+Unomi (`unomi-plugins-optimization-test`) listens for: its one rule copies `variantId` to the session property `optimizationTest_<key>`. The
+plugin does not choose a version; the storefront assigns it and Unomi records it. Like every event of the contract, `optimizationTestEvent`
+needs its generated JSON schema deployed to Unomi, or Unomi drops it.
 
 ## Authentication (Unomi 4)
 

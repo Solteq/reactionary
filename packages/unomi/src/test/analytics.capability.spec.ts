@@ -582,6 +582,19 @@ describe('Unomi Analytics Capability', () => {
       });
     });
 
+    it('also sends the exposure as optimizationTestEvent, the event the Unomi optimization-test rule reads', async () => {
+      const client = buildClient();
+
+      await client.analytics.experimentExposed({ experimentKey: 'hero-banner', version: 'b' });
+      await client.analytics.flush();
+
+      const sent = events();
+      expect(sent.map((e) => e.eventType)).toEqual(['experimentExposed', 'optimizationTestEvent']);
+      expect(sent[1]).toMatchObject({ target: { itemType: 'optimizationTest', itemId: 'hero-banner', properties: { variantId: 'b' } } });
+      // a distinct event id, so Unomi does not take it for a resend of the exposure
+      expect(sent[1].itemId).not.toBe(sent[0].itemId);
+    });
+
     it('leaves out, with a warning, an exposure that does not match the contract', async () => {
       const client = buildClient();
 
@@ -839,7 +852,7 @@ describe('Unomi Analytics Capability', () => {
       await a.flush();
 
       const sent = events();
-      expect(sent).toHaveLength(21);
+      expect(sent).toHaveLength(22);
       for (const event of sent) {
         const validate = validatorOf(event.eventType);
         expect(validate, `a schema for ${event.eventType}`).toBeDefined();
