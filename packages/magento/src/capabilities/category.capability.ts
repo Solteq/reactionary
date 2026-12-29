@@ -158,6 +158,11 @@ export class MagentoCategoryCapability<
       params.set('searchCriteria[filterGroups][0][filters][0][field]', 'entity_id');
       params.set('searchCriteria[filterGroups][0][filters][0][value]', pathIds.join(','));
       params.set('searchCriteria[filterGroups][0][filters][0][condition_type]', 'in');
+      if (this.config.categoryKeyField === 'entity_id') {
+        params.set('searchCriteria[filterGroups][1][filters][0][field]', 'is_active');
+        params.set('searchCriteria[filterGroups][1][filters][0][value]', '1');
+        params.set('searchCriteria[filterGroups][1][filters][0][condition_type]', 'eq');
+      }
 
       const response = await client.store.category.list(params);
       const items = response.items || [];

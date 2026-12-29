@@ -40,6 +40,7 @@ const categories: FakeCategory[] = [
   { id: 11, parent_id: 10, path: '1/2/10/11', name: 'Eleven', custom_attributes: attributes({ url_key: 'eleven' }) },
   { id: 12, parent_id: 11, path: '1/2/10/11/12', name: 'Twelve', custom_attributes: attributes({ external_id: '512', url_key: 'twelve' }) },
   { id: 13, parent_id: 2, path: '1/2/13', name: 'Closed', is_active: false, custom_attributes: attributes({ external_id: '513', url_key: 'closed' }) },
+  { id: 14, parent_id: 13, path: '1/2/13/14', name: 'Below closed', custom_attributes: attributes({ external_id: '514', url_key: 'below-closed' }) },
   { id: 3, parent_id: 1, path: '1/3', name: 'Other root', custom_attributes: [] },
   { id: 90, parent_id: 3, path: '1/3/90', name: 'Other shop', custom_attributes: attributes({ external_id: '590', url_key: 'other' }) },
 ];
@@ -374,6 +375,13 @@ describe('the key field of products and categories', () => {
       expect(unwrap(await client.productRecommendations.getCollection(collection))).toEqual([]);
       expect(requests.join()).not.toContain('category_id');
     }
+  });
+
+  it('leaves inactive ancestors out of the breadcrumb by entity_id only', async () => {
+    const breadcrumb = async (client: Shop, key: string) =>
+      unwrap(await client.category.getBreadcrumbPathToCategory({ id: { key } })).map((c) => c.identifier.key);
+    expect(await breadcrumb(shop({ categoryKeyField: 'entity_id' }), '14')).toEqual(['14']);
+    expect(await breadcrumb(shop(), '514')).toEqual(['513', '514']);
   });
 
   it('does not share cached category keys between settings', async () => {

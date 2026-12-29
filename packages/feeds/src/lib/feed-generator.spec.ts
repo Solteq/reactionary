@@ -1,9 +1,12 @@
 import {
   createInitialRequestContext,
+  error,
   success,
   type Category,
   type CategoryPaginatedResult,
+  type GenericError,
   type Inventory,
+  type NotFoundError,
   type Price,
   type Product,
   type ProductRatingSummary,
@@ -91,6 +94,46 @@ describe('ReactionaryFeedGenerator', () => {
         pageNumber: 1,
         pageSize: 25,
       },
+    });
+  });
+
+  describe('category path', () => {
+    const productIn = (answers: Record<string, 'found' | 'missing' | 'failed'>) => {
+      const client = createTestClient();
+      client.product = {
+        ...client.product,
+        async getBySKU() {
+          return success({ ...createProduct(), parentCategories: Object.keys(answers).map((key) => ({ key })) });
+        },
+      };
+      client.category = {
+        ...client.category,
+        async getBreadcrumbPathToCategory(payload) {
+          const { key } = (payload as { id: { key: string } }).id;
+          if (answers[key] === 'missing') {
+            return error<NotFoundError>({ type: 'NotFound', identifier: { key } });
+          }
+          if (answers[key] === 'failed') {
+            return error<GenericError>({ type: 'Generic', message: 'down' });
+          }
+          return success<Category[]>([createCategory(key, key, key)]);
+        },
+      } as ReactionaryFeedClient['category'];
+      return collect(new ReactionaryFeedGenerator(client).products(testFeed, createInitialRequestContext()));
+    };
+
+    it('uses the next parent category when one is not found', async () => {
+      const [product] = await productIn({ hidden: 'missing', shoes: 'found', sale: 'found' });
+      expect(product.categoryPath?.map((category) => category.id)).toEqual(['shoes']);
+    });
+
+    it('is left out when no parent category is found', async () => {
+      const [product] = await productIn({ hidden: 'missing', gone: 'missing' });
+      expect(product.categoryPath).toBeUndefined();
+    });
+
+    it('fails the feed on any other error', async () => {
+      await expect(productIn({ hidden: 'missing', broken: 'failed', shoes: 'found' })).rejects.toThrow('down');
     });
   });
 

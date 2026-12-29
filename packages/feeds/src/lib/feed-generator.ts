@@ -264,21 +264,26 @@ export class ReactionaryFeedGenerator {
   ): Promise<ReactionaryFeedCategory[] | undefined> {
     const category = this.client.category;
     const getBreadcrumbPathToCategory = category?.getBreadcrumbPathToCategory;
-    const parentCategory = product.parentCategories[0];
 
-    if (!getBreadcrumbPathToCategory || !parentCategory) {
+    if (!getBreadcrumbPathToCategory) {
       return undefined;
     }
 
-    const result = await getBreadcrumbPathToCategory.call(category, {
-      id: parentCategory,
-    });
+    for (const parentCategory of product.parentCategories) {
+      const result = await getBreadcrumbPathToCategory.call(category, {
+        id: parentCategory,
+      });
 
-    if (!result.success) {
-      throw new Error(JSON.stringify(result.error));
+      if (result.success) {
+        return result.value.map(toFeedCategory);
+      }
+
+      if (result.error.type !== 'NotFound') {
+        throw new Error(JSON.stringify(result.error));
+      }
     }
 
-    return result.value.map(toFeedCategory);
+    return undefined;
   }
 
   private async getReviewData(
