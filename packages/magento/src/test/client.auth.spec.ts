@@ -85,4 +85,50 @@ describe('MagentoClient REST authorization for a logged-in shopper', () => {
     await client.getMe();
     expect(lastAuthorization()).toBe(CUSTOMER);
   });
+
+  describe('GraphQL', () => {
+    const lastHeaders = () =>
+      Object.fromEntries(new Headers(fetchSpy.mock.calls.at(-1)?.[1]?.headers));
+
+    beforeEach(() => {
+      fetchSpy.mockImplementation(async () =>
+        new Response('{"data":{}}', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+
+    const reads: Array<[string, (m: MagentoClient) => Promise<unknown>]> = [
+      ['the rating summary', (m) => m.getProductReviewSummary('SKU-1')],
+      ['the reviews', (m) => m.getProductReviews('SKU-1', 20, 1)],
+    ];
+
+    it.each(reads)('reads %s with the headers of a guest', async (_name, read) => {
+      await read(new MagentoClient(config, createInitialRequestContext()));
+      const guest = lastHeaders();
+      await read(client);
+      expect(lastHeaders()).toEqual(guest);
+      expect(lastAuthorization()).toBe(ADMIN);
+    });
+
+    it.each(reads)('reads %s without authorization when there is no admin key', async (_name, read) => {
+      await read(new MagentoClient({ ...config, adminApiKey: '' }, context));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(lastAuthorization()).toBeNull();
+    });
+
+    it('keeps sending the customer token when a review is submitted', async () => {
+      await client.getProductReviewRatingsMetadata();
+      expect(lastAuthorization()).toBe(CUSTOMER);
+      await client.createProductReview({
+        sku: 'SKU-1',
+        nickname: 'Jane',
+        summary: 'Great',
+        text: 'Great product',
+        ratings: [{ id: 'MQ==', value_id: 'NA==' }],
+      });
+      expect(lastAuthorization()).toBe(CUSTOMER);
+    });
+  });
 });

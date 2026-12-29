@@ -1,5 +1,6 @@
 import type { RequestContext } from '@reactionary/core';
 import {
+  MemoryCache,
   NoOpCache,
   ProductRatingSummarySchema,
   ProductReviewPaginatedResultSchema,
@@ -247,6 +248,36 @@ describe('MagentoProductReviewsCapability', () => {
       expect(result.value.items).toHaveLength(0);
       expect(result.value.totalCount).toBe(0);
     }
+  });
+
+  it.each([1, 2])('reports a failed read of page %i of the reviews as an error', async (pageNumber) => {
+    magentoApi.getProductReviews.mockRejectedValue(new Error('Internal server error'));
+
+    const result = await capability.findReviews({
+      product: { key: 'product_1' },
+      paginationOptions: { pageNumber, pageSize: 1 },
+    });
+
+    expect(result).toMatchObject({ success: false, error: { type: 'Generic' } });
+  });
+
+  it('does not cache a failed read as an empty result', async () => {
+    const cached = new MagentoProductReviewsCapability(
+      config,
+      new MemoryCache(),
+      reqCtx,
+      magentoApi as unknown as MagentoClient,
+      createFactory(),
+    );
+    const product = { key: 'product_1' };
+    const found = { sku: 'SKU-1', rating_summary: 80, review_count: 1, reviews: { items: [SAMPLE_REVIEW] } };
+    magentoApi.getProductReviewSummary.mockRejectedValueOnce(new Error('HTTP 503')).mockResolvedValue(found);
+    magentoApi.getProductReviews.mockRejectedValueOnce(new Error('HTTP 503')).mockResolvedValue(found);
+
+    expect(await cached.getRatingSummary({ product })).toMatchObject({ success: false, error: { type: 'Generic' } });
+    expect(await cached.getRatingSummary({ product })).toMatchObject({ success: true, value: { averageRating: 4 } });
+    expect(await cached.findReviews({ product })).toMatchObject({ success: false, error: { type: 'Generic' } });
+    expect(await cached.findReviews({ product })).toMatchObject({ success: true, value: { totalCount: 1 } });
   });
 
   it('rejects a review submission from an unauthenticated visitor', async () => {

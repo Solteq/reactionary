@@ -207,7 +207,8 @@ export class Magento {
     private tokenStore: RequestContextTokenStore,
     authRest?: MagentoRest,
     adminRest?: MagentoRest,
-    private graphql?: MagentoGraphQL
+    private graphql?: MagentoGraphQL,
+    private adminGraphql?: MagentoGraphQL
   ) {
     this.authRest = authRest ?? rest;
     this.adminRest = adminRest ?? rest;
@@ -220,6 +221,10 @@ export class Magento {
       );
     }
     return this.graphql;
+  }
+
+  private get adminGql(): MagentoGraphQL {
+    return this.adminGraphql ?? this.gql;
   }
 
   public auth = {
@@ -318,13 +323,13 @@ export class Magento {
     },
     productReviews: {
       getSummary: async (sku: string) => {
-        return this.gql.request<MagentoProductReviewsQueryResult>(
+        return this.adminGql.request<MagentoProductReviewsQueryResult>(
           PRODUCT_RATING_SUMMARY_QUERY,
           { sku }
         );
       },
       list: async (sku: string, pageSize: number, currentPage: number) => {
-        return this.gql.request<MagentoProductReviewsQueryResult>(
+        return this.adminGql.request<MagentoProductReviewsQueryResult>(
           PRODUCT_REVIEWS_QUERY,
           { sku, pageSize, currentPage }
         );
@@ -566,6 +571,7 @@ export class MagentoClient {
   protected authRest: MagentoRest;
   protected adminRest: MagentoRest;
   protected graphql: MagentoGraphQL;
+  protected adminGraphql: MagentoGraphQL;
   protected client: Promise<Magento> | undefined;
 
   constructor(
@@ -602,17 +608,24 @@ export class MagentoClient {
       return headers;
     });
     this.authRest = new MagentoRest(this.config.baseUrl, this.config.authStoreCode, authHeader);
-    this.adminRest = new MagentoRest(this.config.baseUrl, this.config.storeCode, async () => {
+
+    const adminAuthHeader = async () => {
       const headers: Record<string, string> = {};
       if (this.config.adminApiKey) {
         headers['Authorization'] = `Bearer ${this.config.adminApiKey}`;
       }
       return headers;
-    });
+    };
+    this.adminRest = new MagentoRest(this.config.baseUrl, this.config.storeCode, adminAuthHeader);
     this.graphql = new MagentoGraphQL(
       resolveGraphQLEndpoint(this.config),
       this.config.storeCode,
       authHeader
+    );
+    this.adminGraphql = new MagentoGraphQL(
+      resolveGraphQLEndpoint(this.config),
+      this.config.storeCode,
+      adminAuthHeader
     );
 
     if (debug.enabled) debug('MagentoClient created');
@@ -626,7 +639,8 @@ export class MagentoClient {
           this.tokenStore,
           this.authRest,
           this.adminRest,
-          this.graphql
+          this.graphql,
+          this.adminGraphql
         )
       );
     }

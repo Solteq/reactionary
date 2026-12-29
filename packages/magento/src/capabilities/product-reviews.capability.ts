@@ -81,12 +81,7 @@ export class MagentoProductReviewsCapability<
   protected async fetchRatingSummary(
     sku: string,
   ): Promise<MagentoReviewableProduct | null> {
-    try {
-      return await this.magentoApi.getProductReviewSummary(sku);
-    } catch (err) {
-      debug('Failed to load the rating summary for %s: %O', sku, err);
-      return null;
-    }
+    return this.magentoApi.getProductReviewSummary(sku);
   }
 
   protected async fetchReviews(
@@ -97,11 +92,24 @@ export class MagentoProductReviewsCapability<
     try {
       return await this.magentoApi.getProductReviews(sku, pageSize, pageNumber);
     } catch (err) {
-      // Magento rejects a currentPage past the end of the collection with a
-      // GraphQL error rather than an empty page, which is not an error here.
-      debug('Failed to load reviews for %s: %O', sku, err);
-      return null;
+      if (this.isPagePastEnd(err, pageNumber)) {
+        debug('No page %d of the reviews for %s: %O', pageNumber, sku, err);
+        return null;
+      }
+      throw err;
     }
+  }
+
+  /**
+   * Magento rejects a currentPage past the end of the collection with a GraphQL
+   * error that names the argument, rather than with an empty page.
+   */
+  protected isPagePastEnd(err: unknown, pageNumber: number): boolean {
+    return (
+      pageNumber > 1 &&
+      err instanceof Error &&
+      err.message.includes('currentPage')
+    );
   }
 
   /**
