@@ -58,6 +58,7 @@ export class ClientBuilder<TClient = Client> {
   /**
    * Sets the cache of the client. When clients that share the cache may not
    * share all entries, e.g. those of another store, say so with `partition`.
+   * A later call replaces both the cache and the partition.
    */
   withCache(cache: Cache, options: ClientCacheOptions = {}): ClientBuilder<TClient> {
     const newBuilder = this.clone();
@@ -112,14 +113,15 @@ export class ClientBuilder<TClient = Client> {
 
     // Default to no-op cache if none is provided
     const cache = this.cache || new NoOpCache();
-    const { partition } = this.cacheOptions;
-    const sharedCache = partition ? new PartitionedCache(cache, this.context, partition) : cache;
     const validatedContext = RequestContextSchema.safeParse(this.context);
 
     // Avoid returning the parsed result for context, to preserve object equality at the top level
     if (!validatedContext.success) {
       throw new Error('Invalid context: ' + validatedContext.error);
     }
+
+    const { partition } = this.cacheOptions;
+    const sharedCache = partition ? new PartitionedCache(cache, this.context, partition) : cache;
 
     setClientTelemetry(this.context, this.telemetry ?? {});
 

@@ -3,10 +3,14 @@ import type { BaseModel } from '../schemas/models/index.js';
 import type { RequestContext } from '../schemas/session.schema.js';
 import type { Cache, CacheEntryOptions } from './cache.interface.js';
 
+const PARTITION_FAILURE_LOG_INTERVAL_MS = 60_000;
+
+let lastPartitionFailureLoggedAt = Number.NEGATIVE_INFINITY;
+
 /**
  * Says what the cache entries of a client depend on besides what is in their
- * keys, such as the store or the tenant. It is asked at every read and write
- * until it returns `null`.
+ * keys, such as the store or the tenant. It is asked when the client is built and
+ * at every read and write, until it returns `null`.
  *
  * - A string is made part of every key, so only clients with the same string
  *   share entries. It is readable in the cache, so do not put secrets or
@@ -45,7 +49,9 @@ export class PartitionedCache implements Cache {
     protected readonly cache: Cache,
     protected readonly context: RequestContext,
     protected readonly partition: CachePartitionResolver,
-  ) {}
+  ) {
+    this.observePartition();
+  }
 
   public async get<T extends BaseModel>(key: string, schema: z.ZodType<T>): Promise<T | null> {
     const prefix = this.observePartition();
@@ -100,14 +106,26 @@ export class PartitionedCache implements Cache {
       }
 
       if (typeof partition !== 'string') {
+        Promise.resolve(partition).catch(() => undefined);
         throw new TypeError(`Expected a string, null or undefined, got ${typeof partition}`);
       }
 
       return this.buildPrefix(partition);
     } catch (err) {
-      console.warn('The cache partition could not be determined, so this client does not use the cache', err);
+      this.reportPartitionFailure(err);
       return null;
     }
+  }
+
+  protected reportPartitionFailure(err: unknown): void {
+    const now = performance.now();
+
+    if (now - lastPartitionFailureLoggedAt < PARTITION_FAILURE_LOG_INTERVAL_MS) {
+      return;
+    }
+
+    lastPartitionFailureLoggedAt = now;
+    console.warn('The cache partition could not be determined, so the client does not use the cache', err);
   }
 
   protected buildPrefix(partition: string): string {

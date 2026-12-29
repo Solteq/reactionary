@@ -101,6 +101,11 @@ function deferred() {
   return { promise, resolve };
 }
 
+const rejectingPartition: CachePartitionResolver = () =>
+  JSON.parse('null', async () => {
+    throw new Error('no store');
+  });
+
 class FakeRedis {
   public readonly values = new Map<string, string>();
   public readonly sets = new Map<string, Set<string>>();
@@ -194,6 +199,16 @@ describe('the partition of a client', () => {
       await lookup.writeType('pt-1', 'Drills');
 
       expect(cache.keys()).toEqual(unpartitioned);
+    });
+
+    it('are those of the last withCache', async () => {
+      const cache = new RecordingCache();
+      const client = new ClientBuilder(createInitialRequestContext())
+        .withCache(new MemoryCache(), { partition: () => 'a' })
+        .withCache(cache)
+        .build();
+
+      expect(client.cache).toBe(cache);
     });
 
     it('hands out the cache itself without the setting', () => {
@@ -357,6 +372,17 @@ describe('the partition of a client', () => {
       expect(cache.keys()).toEqual([]);
     });
 
+    it('stores nothing when it changed between build and the first use of the cache', async () => {
+      const cache = new RecordingCache();
+      let partition = 'guests';
+      const { lookup } = build(cache, () => partition);
+
+      partition = 'customer-1';
+      await ask(lookup);
+
+      expect(cache.keys()).toEqual([]);
+    });
+
     it('still reads what other clients stored in the new partition', async () => {
       const cache = new MemoryCache();
       await build(cache, () => 'customer-1').lookup.writeType('pt-1', 'for the customer');
@@ -370,10 +396,41 @@ describe('the partition of a client', () => {
     });
   });
 
+  describe('when the application tracks the sign-in itself', () => {
+    function buildForVisitor(cache: Cache, session: RequestContext['session'], visitor: { hasCustomerLogin: boolean }) {
+      const context = { ...createInitialRequestContext(), session };
+      const built = build(cache, ({ storeIdentifier }) => (visitor.hasCustomerLogin ? null : storeIdentifier.key), context);
+      built.lookup.backend.mockImplementation(async () => (session['token'] ? 'for the customer' : 'for guests'));
+
+      return built.lookup;
+    }
+
+    it('shares nothing on the request after a sign-in that failed late', async () => {
+      const cache = new RecordingCache();
+      const { session } = createInitialRequestContext();
+      const visitor = { hasCustomerLogin: false };
+      const signingIn = buildForVisitor(cache, session, visitor);
+
+      visitor.hasCustomerLogin = true;
+      session['token'] = 'customer-token';
+      expect(session.identityContext.identity.type).toBe('Anonymous');
+      await ask(signingIn);
+      const nextRequest = buildForVisitor(cache, session, visitor);
+
+      expect(await ask(nextRequest)).toEqual({ text: 'for the customer', hit: false });
+      expect(cache.keys()).toEqual([]);
+
+      const guest = buildForVisitor(cache, createInitialRequestContext().session, { hasCustomerLogin: false });
+      expect(await ask(guest)).toEqual({ text: 'for guests', hit: false });
+      expect(await ask(nextRequest)).toEqual({ text: 'for the customer', hit: false });
+    });
+  });
+
   describe('when it cannot be determined', () => {
     it.each<[string, CachePartitionResolver]>([
       ['throws', () => { throw new Error('no store'); }],
       ['returns an object', () => JSON.parse('{}')],
+      ['is async and rejects', rejectingPartition],
       ['returns text that cannot be written in a key', () => '\ud800'],
     ])('does not use the cache and answers the query: the function %s', async (_name, broken) => {
       const cache = new RecordingCache();
@@ -389,7 +446,38 @@ describe('the partition of a client', () => {
       await lookup.writeType('pt-1', 'Drills');
 
       expect(cache.keys()).toEqual(before);
-      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves no unhandled rejection when the function is async', async () => {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on('unhandledRejection', onUnhandled);
+
+      try {
+        build(new MemoryCache(), rejectingPartition);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    });
+
+    it('logs once per interval rather than once per client', () => {
+      const now = vi.spyOn(performance, 'now').mockReturnValue(1e9);
+      const broken = () => { throw new Error('no store'); };
+
+      try {
+        build(new MemoryCache(), broken);
+        build(new MemoryCache(), broken);
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        now.mockReturnValue(1e9 + 61_000);
+        build(new MemoryCache(), broken);
+        expect(warn).toHaveBeenCalledTimes(2);
+      } finally {
+        now.mockRestore();
+      }
     });
   });
 });

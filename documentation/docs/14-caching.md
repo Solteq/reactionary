@@ -27,13 +27,14 @@ A cache key holds the query and, for queries that depend on them, the locale and
 const client = new ClientBuilder(requestContext)
   .withCapability(/* ... */)
   .withCache(cache, {
-    partition: ({ session, storeIdentifier }) =>
-      session.identityContext.identity.type === 'Registered' ? null : storeIdentifier.key,
+    partition: ({ storeIdentifier }) => (hasCustomerLogin ? null : storeIdentifier.key),
   })
   .build();
 ```
 
-`partition` is asked at every read and write until it returns `null`, with the request context of the client. It must answer at once, so it cannot be an async function.
+`hasCustomerLogin` stands for something your application keeps itself, across requests, see [Customers who sign in](#customers-who-sign-in).
+
+`partition` is asked when the client is built and at every read and write, until it returns `null`, with the request context of the client. It must answer at once, so it cannot be an async function.
 
 | It returns | The client |
 |---|---|
@@ -45,11 +46,17 @@ const client = new ClientBuilder(requestContext)
 - `invalidate()` and `clear()` reach every partition, from any client of that cache, also one whose partition is `null`.
 - Name everything the answers depend on, such as the store code of the backend next to the store. Entries that need not be apart cost extra misses.
 - The partition is readable in the cache. Use an id, not a token or personal data.
-- If the function throws, or returns anything else than the table says, the client does not use the cache from then on and logs a warning. The queries are answered by the backend.
+- If the function throws, or returns anything else than the table says, the client does not use the cache from then on and logs a warning, at most once a minute. The queries are answered by the backend.
+- A second `withCache` replaces the cache and the partition.
+- `client.cache` then has the methods of the `Cache` interface only. Call other methods, such as `close()` of `RedisCache`, on the cache you passed in.
 
 Build a client per request. When the partition of a client changes, it reads from the new partition but writes nothing any more, because an answer that was fetched before the change can arrive after it.
 
-The client only notices what `partition` returns when it reads or writes the cache. During a sign-in an adapter can hold the customer's login before `identity.type` is `Registered`. If your application runs cached queries on the same client at that time, return `null` from the moment you start the sign-in.
+#### Customers who sign in
+
+Return `null` from the start of a sign-in until a sign-out has removed the customer's token from the session, also when the sign-in failed. Keep that in your application: set it before you call `login`, `register` or an external sign-in, store it with the session, and reset it only after a successful sign-out or when you start a new session.
+
+`identity.type` alone is not enough to decide this. The identity and the token are not always updated together, see [#422](https://github.com/Solteq/reactionary/issues/422) for commercetools and Medusa.
 
 ## Cloudflare Workers KV
 
