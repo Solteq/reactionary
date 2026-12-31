@@ -48,6 +48,9 @@ What the events carry beyond what the storefront passes is looked up through the
 
 - **Item ids.** Unomi accepts an `itemId` of letters, digits and `-_@.`, at most 60 characters. Any other key (a slash, too long) is replaced by
   `h-` and 40 hex characters of its SHA-256. The same key always gets the same id; the readable key is in `name`.
+- **Orders reported twice.** `orderPlaced` has an `itemId` made from the scope and the order, so an order that is reported again has the same one. Unomi
+  then stores one event, and a rule with `raiseEventOnlyOnce` does not run again. Unomi takes the id only from a trusted sender (`privateKey`, or `peerKey`),
+  and rules without that setting run for each report.
 - **Money.** Amounts come in the currency of the request and in EUR. The rate is the ECB euro reference rate of the latest day, cached for a day, and
   is sent on the event as `fxRate` and `fxDate`. When the ECB rates cannot be had, `fxFallbackRates` applies; a currency with neither gets no EUR amounts.
 - **Shipping area.** An order carries the shipping country and, for a country that has a configured cut (`shippingPostalAreaDigits`, default DK 4, NO 4, SE 3, FI 3), the postal code cut to an area. A country without one sends the country only. Never the street.

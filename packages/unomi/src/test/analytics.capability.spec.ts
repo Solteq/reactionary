@@ -489,6 +489,32 @@ describe('Unomi Analytics Capability', () => {
       expect(target?.properties['lines'][1]).toMatchObject({ sku: 'SKU-2', quantity: 2, unitPrice: 200 });
     });
 
+    it('gives the event of an order the same id each time it is reported, and another id per order and scope', async () => {
+      const placed = (key: string) => ({ order: { ...order(), identifier: { key } } });
+      const client = buildClient();
+      await client.analytics.orderPlaced(placed('order-1'));
+      await client.analytics.orderPlaced(placed('order-1'));
+      await client.analytics.orderPlaced(placed('order-2'));
+      await client.analytics.flush();
+      const otherScope = buildClient({ scope: 'other-shop' });
+      await otherScope.analytics.orderPlaced(placed('order-1'));
+      await otherScope.analytics.flush();
+
+      const [first, again, otherOrder, otherShop] = events().map((e) => e.itemId);
+      expect(again).toBe(first);
+      expect(new Set([first, otherOrder, otherShop]).size).toBe(3);
+    });
+
+    it('gives each reorder of an order an id of its own', async () => {
+      const client = buildClient();
+      await client.analytics.orderReordered({ order: order(), cart: cart() });
+      await client.analytics.orderReordered({ order: order(), cart: cart() });
+      await client.analytics.flush();
+
+      const [first, second] = events().map((e) => e.itemId);
+      expect(second).not.toBe(first);
+    });
+
     it('cuts the shipping postal code to an area per country and never sends the street', async () => {
       const client = buildClient();
 

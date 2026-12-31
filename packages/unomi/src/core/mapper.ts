@@ -61,6 +61,8 @@ interface Mapped {
   readonly properties?: Record<string, unknown>;
   /** A Unomi built-in event (`view`, `login`): its own schema, no common properties. */
   readonly builtIn?: boolean;
+  /** Set for something that happens once, so that a second report of it has the same id. Otherwise every event has an id of its own. */
+  readonly itemId?: string;
 }
 
 const EVENT_TYPES: Readonly<Record<string, EventDefinition>> = Object.fromEntries(eventDefinitions.map((d: EventDefinition) => [d.name, d]));
@@ -201,7 +203,7 @@ export class UnomiEventMapper {
     return {
       eventType: mapped.eventType,
       scope,
-      itemId: this.event.id,
+      itemId: mapped.itemId ?? this.event.id,
       timeStamp: this.event.occurredAt,
       source: { itemType: 'site', itemId: this.config.sourceId, scope },
       ...(mapped.target ? { target: mapped.target } : {}),
@@ -260,7 +262,7 @@ export class UnomiEventMapper {
         return { eventType: 'quoteRequested', target: this.cartTarget(event.payload.cart) };
       case 'order-placed': {
         const target = await this.orderTarget(event.payload);
-        return target ? { eventType: 'orderPlaced', target } : undefined;
+        return target ? { eventType: 'orderPlaced', target, itemId: unomiItemId(`order-placed.${target.scope}.${target.itemId}`) } : undefined;
       }
       case 'order-reordered': {
         const target = await this.orderTarget({ order: event.payload.order });
