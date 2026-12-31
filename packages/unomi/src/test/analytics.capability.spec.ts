@@ -20,7 +20,7 @@ import addFormats from 'ajv-formats';
 import { hash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnomiAnalyticsCapability } from '../capabilities/analytics.capability.js';
-import { SCHEMA_BASE_URL, generateSchemas } from '../contract/index.js';
+import { SCHEMA_BASE_URL, UNOMI_ITEM_ID_PATTERN, generateSchemas } from '../contract/index.js';
 import { clearFxCache } from '../core/fx.js';
 import { UnomiConfigurationSchema } from '../schema/configuration.schema.js';
 import { unomiBaseSchemas } from './fixtures/unomi-base-schemas.js';
@@ -503,6 +503,18 @@ describe('Unomi Analytics Capability', () => {
       const [first, again, otherOrder, otherShop] = events().map((e) => e.itemId);
       expect(again).toBe(first);
       expect(new Set([first, otherOrder, otherShop]).size).toBe(3);
+    });
+
+    it('keeps the id of an order within what Unomi accepts', async () => {
+      const client = buildClient({ scope: 'a-shop-with-a-rather-long-name' });
+      const placed = { order: { ...order(), identifier: { key: 'order_01JH0000000000000000000000' } } };
+      await client.analytics.orderPlaced(placed);
+      await client.analytics.orderPlaced(placed);
+      await client.analytics.flush();
+
+      const [first, again] = events().map((e) => e.itemId);
+      expect(first).toMatch(UNOMI_ITEM_ID_PATTERN);
+      expect(again).toBe(first);
     });
 
     it('gives each reorder of an order an id of its own', async () => {

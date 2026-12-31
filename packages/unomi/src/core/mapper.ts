@@ -40,7 +40,7 @@ export interface UnomiItemPayload {
 export interface UnomiEvent {
   eventType: string;
   scope: string;
-  /** The id of the reactionary event, so a resend replaces it instead of counting twice. */
+  /** Unomi stores one event per id: an event sent again with the same id replaces the first. */
   itemId: string;
   timeStamp: string;
   source: { itemType: 'site'; itemId: string; scope: string };
@@ -61,7 +61,7 @@ interface Mapped {
   readonly properties?: Record<string, unknown>;
   /** A Unomi built-in event (`view`, `login`): its own schema, no common properties. */
   readonly builtIn?: boolean;
-  /** Set for something that happens once, so that a second report of it has the same id. Otherwise every event has an id of its own. */
+  /** Set for something that happens once, so that a second report of it has the same id. */
   readonly itemId?: string;
 }
 
